@@ -9,9 +9,10 @@
 ```sh
 bun run demo
 bun test
+bun run wst --help
 ```
 
-Демонстрация поднимает локальный имитатор MediaWiki и создаёт результаты в `.demo/`. Откройте `.demo/review/index.html` в браузере или [скачайте готовый HTML-отчёт](https://github.com/programmcompose/wikisource-toolkit/releases/download/v0.1.0/review-demo.html). На первой странице видно различие OCR и исправленного текста. Статья «Река» проходит проверку через две страницы, «Озеро» задерживается из-за закрывающего тега `озеро42`, «Мост» пропускается как существующий.
+Демонстрация поднимает локальный имитатор MediaWiki и создаёт результаты в `.demo/`. Откройте `.demo/review/index.html` в браузере или [скачайте готовый HTML-отчёт](https://github.com/programmcompose/wikisource-toolkit/releases/latest/download/review-demo.html). На первой странице видно различие OCR и исправленного текста. Статья «Река» проходит проверку через две страницы, «Озеро» задерживается из-за закрывающего тега `озеро42`, «Мост» пропускается как существующий.
 
 | Результат | Где открыть |
 |---|---|
@@ -20,6 +21,7 @@ bun test
 | Результаты проверок для автоматизации | `.demo/vols/07/checks.jsonl` |
 | Викитекст и список запланированных страниц | `.demo/vols/07/wiki-pages/`, `.demo/vols/07/manifest-pages.jsonl` |
 | Метрики и расхождения с эталоном | `.demo/eval/report.md`, `.demo/eval/diffs.md` |
+| Отчёт проверки учебной партии | `.demo/example-*/batch/review.html` (точный путь в выводе команды) |
 
 ## Инструменты
 
@@ -29,6 +31,7 @@ bun test
 | Проверить границы секций и собрать статьи через `<pages>` | [`prepare.ts`](pipeline/prepare.ts), [`transclude.ts`](pipeline/transclude.ts) |
 | Собрать статьи из вручную вычитанных текстов | [`todo.ts`](pipeline/todo.ts), [`build.ts`](pipeline/build.ts) |
 | Создать страницы по манифесту или обновить страницы индекса | [`upload.ts`](pipeline/upload.ts), [`pilot-upload.ts`](pipeline/pilot-upload.ts) |
+| Проверить, одобрить и опубликовать воспроизводимую партию новых статей | [`wst batch`](docs/workflows.md#партия-с-фиксированным-планом) |
 | Внести проверенные точечные замены с diff «до / после» | [`pagefix.ts`](tools/pagefix.ts) |
 | Перенести тело статьи на страницы индекса и сохранить включение | [`migrate.ts`](pipeline/migrate.ts) |
 | Сравнить OCR и предложенное исправление с эталоном | [`eval.ts`](pipeline/eval.ts), [методика](docs/evaluation.md) |

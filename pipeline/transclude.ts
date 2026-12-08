@@ -5,13 +5,13 @@
 //   bun pipeline/upload.ts --vol 41 --manifest pages
 // На Викитеке ничего не меняет: action=parse показывает результат без сохранения. В манифест попадают
 // только статьи, прошедшие эту сверку. Страницы индекса скрипт не правит.
-import { mkdir, rm } from "fs/promises";
 import { Client, flag, readJsonl, sleep, volArg, volDir, localTestMode } from "./lib";
 import { BSE1 } from "./profile";
 import { align, buildStream, changedShare, checkRendered, planTransclusion, renderArticle, renderPagesTag, type Page, type PlanResult, type TranscludePlan } from "./parse";
 import type { ManifestRow } from "./build";
 import type { Article } from "./prepare";
 import { pageLevel, tailLooksSigned } from "./summary";
+import { writeTransclusionManifest } from "./transclude-output";
 
 // КАЧЕСТВО по уровню страниц индекса, как предложил Egor (4 ноября 2026). Выше 3 не указываем: уровень 4 ставит другой участник.
 const QUALITY = 3;
@@ -88,13 +88,10 @@ if (import.meta.main) {
   const headsOk = new Set((await headsFile.exists() ? await headsFile.text() : "").split("\n").map((s) => s.trim()).filter(Boolean));
   const { ready, held } = selectArticles(articles, pages, headsOk);
 
-  await rm(`${dir}/wiki-pages`, { recursive: true, force: true });
-  await rm(`${dir}/manifest-pages.jsonl`, { force: true });
-  const rows: ManifestRow[] = [];
+  const drafts: Array<{ row: Omit<ManifestRow, "file">; id: string; text: string }> = [];
   if (offline) {
     console.log(`Разметка подходит: ${ready.length}. Сверка с сайтом не выполнялась, манифест не создан.`);
   } else {
-    await mkdir(`${dir}/wiki-pages`, { recursive: true });
     const api = new Client();
     for (const { article: a, plan, text } of ready) {
       const page = `${BSE1.articlePrefix}${a.title}`;
@@ -104,14 +101,13 @@ if (import.meta.main) {
       const problems = checkRendered(text, res.parse.text, plan);
       if (problems.length) held.push({ title: a.title, id: a.id, code: "render_mismatch", why: `сверка с сайтом: ${problems.join("; ")}` });
       else {
-        const file = `wiki-pages/${a.id}.wiki`;
-        await Bun.write(`${dir}/${file}`, renderArticle({ title: a.title, body: tag, quality: QUALITY, category: "Статьи без категорий" }));
-        rows.push({ title: a.title, page, file, summary: `Статья БСЭ1, т. ${vol} (${a.year}): включены страницы индекса, вычитанные участниками, текст не менялся. Создано скриптом с помощью ИИ (Claude).` });
+        drafts.push({ id: a.id, text: renderArticle({ title: a.title, body: tag, quality: QUALITY, category: "Статьи без категорий" }),
+          row: { title: a.title, page, summary: `Статья БСЭ1, т. ${vol} (${a.year}): включены страницы индекса, вычитанные участниками, текст не менялся.` } });
       }
       await sleep(localTestMode ? 0 : PARSE_PAUSE_MS);
     }
-    await Bun.write(`${dir}/manifest-pages.jsonl`, rows.map((r) => JSON.stringify(r)).join("\n") + (rows.length ? "\n" : ""));
-    console.log(`Прошли сверку: ${rows.length}.`);
+    await writeTransclusionManifest(dir, "pages", drafts);
+    console.log(`Прошли сверку: ${drafts.length}.`);
   }
   const heldById = new Map(held.map((h) => [h.id, h]));
   const planById = new Map(ready.map(({ article, plan }) => [article.id, plan]));
@@ -123,8 +119,9 @@ if (import.meta.main) {
     if (plan) return { ...base, status: offline ? "local_pass" : "ready", plan };
     return { ...base, status: "skipped", code: a.status === "candidate" ? "unproofread_or_missing_pages" : a.status };
   });
-  await Bun.write(`${dir}/checks.jsonl`, checks.map((row) => JSON.stringify(row)).join("\n") + "\n");
+  const suffix = offline ? "-offline" : "";
+  await Bun.write(`${dir}/checks${suffix}.jsonl`, checks.map((row) => JSON.stringify(row)).join("\n") + "\n");
   const esc = (s: string) => s.replace(/\|/g, "\\|").replace(/\n/g, " ");
-  await Bun.write(`${dir}/pages-held.md`, `# Том ${vol}: вычитанные статьи, не вошедшие в заливку через <pages>\n\n| Статья | Причина |\n|---|---|\n${held.map((h) => `| ${esc(h.title)} | ${esc(h.why)} |`).join("\n")}\n`);
-  console.log(`Задержано: ${held.length} (см. pages-held.md).`);
+  await Bun.write(`${dir}/pages-held${suffix}.md`, `# Том ${vol}: вычитанные статьи, не вошедшие в заливку через <pages>\n\n| Статья | Причина |\n|---|---|\n${held.map((h) => `| ${esc(h.title)} | ${esc(h.why)} |`).join("\n")}\n`);
+  console.log(`Задержано: ${held.length} (см. pages-held${suffix}.md).`);
 }

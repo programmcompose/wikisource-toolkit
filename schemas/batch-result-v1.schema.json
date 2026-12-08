@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Wikisource Toolkit batch result row v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "planSha256", "page", "code"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "planSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "page": { "type": "string", "minLength": 1 },
+    "code": {
+      "enum": ["ready", "verified", "pending", "payload_changed", "source_changed", "target_exists",
+        "matching_unrecorded", "published_changed", "render_changed", "render_error"]
+    },
+    "revid": { "type": "integer", "minimum": 1 },
+    "source": { "type": "string", "minLength": 1 }
+  }
+}

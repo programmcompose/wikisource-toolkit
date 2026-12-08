@@ -1,12 +1,14 @@
 // Сложные статьи (таблицы, заглушки рисунков) по решению оператора: обычный transclude их пропускает
-// (статус review по findComplex). Здесь для перечисленных названий — та же сверка с сайтом и тот же манифест.
+// (статус review по findComplex). Для перечисленных названий — та же сверка с сайтом и отдельный манифест.
 //   bun pipeline/transclude-complex.ts --vol 31 --titles "Картель"
 // Пропускает только статьи, у которых причины review — лишь «таблица» и/или «иллюстрация».
-import { Client, arg, readJsonl, sleep, volArg, volDir } from "./lib";
+import { Client, arg, readJsonl, sleep, volArg, volDir, localTestMode } from "./lib";
+import { BSE1 } from "./profile";
 import { checkRendered, renderArticle, renderPagesTag, type Page } from "./parse";
 import type { ManifestRow } from "./build";
 import type { Article } from "./prepare";
 import { selectArticles } from "./transclude";
+import { writeTransclusionManifest } from "./transclude-output";
 
 const ALLOWED = new Set(["таблица", "иллюстрация"]);
 const vol = volArg();
@@ -26,18 +28,17 @@ const { ready, held } = selectArticles(articles, pages);
 for (const h of held) console.log(`задержано: ${h.title} — ${h.why}`);
 
 const api = new Client();
-const rows: ManifestRow[] = [];
+const drafts: Array<{ row: Omit<ManifestRow, "file">; id: string; text: string }> = [];
 for (const { article: a, plan, text } of ready) {
-  const page = `БСЭ1/${a.title}`;
+  const page = `${BSE1.articlePrefix}${a.title}`;
   const tag = renderPagesTag(plan);
   const res = await api.call({ action: "parse", title: page, text: tag, prop: "text", contentmodel: "wikitext", disablelimitreport: "1", disableeditsection: "1" });
   if (res.error) throw new Error(`Ошибка API на «${a.title}»: ${res.error.code}`);
   const problems = checkRendered(text, res.parse.text, plan);
   if (problems.length) { console.log(`сверка с сайтом: ${a.title} — ${problems.join("; ")}`); continue; }
-  const file = `wiki-pages/${a.id}.wiki`;
-  await Bun.write(`${dir}/${file}`, renderArticle({ title: a.title, body: tag, quality: 3, category: "Статьи без категорий" }));
-  rows.push({ title: a.title, page, file, summary: `Статья БСЭ1, т. ${vol} (${a.year}): включены страницы индекса, вычитанные оператором (таблицы/заглушки рисунков сверены по скану), текст не менялся. Создано скриптом с помощью ИИ (Claude).` });
-  await sleep(1500);
+  drafts.push({ id: a.id, text: renderArticle({ title: a.title, body: tag, quality: 3, category: "Статьи без категорий" }),
+    row: { title: a.title, page, summary: `Статья БСЭ1, т. ${vol} (${a.year}): включены страницы индекса, вычитанные оператором (таблицы/заглушки рисунков сверены по скану), текст не менялся.` } });
+  await sleep(localTestMode ? 0 : 1500);
 }
-await Bun.write(`${dir}/manifest-pages.jsonl`, rows.map((r) => JSON.stringify(r)).join("\n") + (rows.length ? "\n" : ""));
-console.log(`Прошли сверку: ${rows.map((r) => r.title).join(", ") || "нет"}.`);
+await writeTransclusionManifest(dir, "pages-complex", drafts);
+console.log(`Прошли сверку: ${drafts.map(({ row }) => row.title).join(", ") || "нет"}.`);

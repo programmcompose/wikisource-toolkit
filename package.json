@@ -1,10 +1,11 @@
 {
   "name": "wikisource-toolkit",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "ProofreadPage, OCR review and Wikisource batch publishing tools",
   "license": "MIT",
   "scripts": {
-    "demo": "bun examples/demo.ts"
+    "demo": "bun examples/demo.ts",
+    "wst": "bun tools/wst.ts"
   }
 }

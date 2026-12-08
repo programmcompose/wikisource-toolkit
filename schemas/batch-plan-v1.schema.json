@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Wikisource Toolkit batch plan v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "api", "operations"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "api": { "type": "string", "format": "uri" },
+    "operations": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title", "page", "summary", "sha256", "renderSha256", "sources"],
+        "properties": {
+          "title": { "type": "string", "minLength": 1 },
+          "page": { "type": "string", "minLength": 1 },
+          "summary": { "type": "string", "minLength": 1 },
+          "sha256": { "$ref": "#/$defs/sha256" },
+          "renderSha256": { "$ref": "#/$defs/sha256" },
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["page", "revid"],
+              "properties": {
+                "page": { "type": "string", "minLength": 1 },
+                "revid": { "type": "integer", "minimum": 1 }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": { "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" } }
+}

@@ -13,7 +13,7 @@
     },
     "file": {
       "type": "string",
-      "pattern": "^wiki(?:-pages)?/[^/\\\\:]+\\.wiki$"
+      "pattern": "^wiki(?:-pages(?:-complex)?)?/[^/\\\\:]+\\.wiki$"
     },
     "summary": {
       "type": "string",

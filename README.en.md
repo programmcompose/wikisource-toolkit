@@ -5,9 +5,12 @@ Bun and TypeScript tools for scan-based proofreading, OCR comparison, validating
 ```sh
 bun run demo
 bun test
+bun run wst --help
 ```
 
 The demo runs against a local MediaWiki mock with three original sample pages. Open `.demo/review/index.html` for the scans, rendered previews and OCR changes. See `.demo/vols/07/checks.jsonl` for the corresponding decisions and `.demo/vols/07/manifest-pages.jsonl` for the publication plan.
+
+`bun run wst batch` stages new articles from a manifest into a separate directory, pins the source revisions and draft text, and produces HTML and JSONL review output. The publication command requires the reviewed plan's SHA-256 and a limit. The audit command compares the journal with live revisions. See the [batch workflow](docs/workflows.md#партия-с-фиксированным-планом) and [versioned formats](docs/formats.md#форматы-партии-v1).
 
 - [Russian workflows](docs/workflows.md) for proofreading, preparing transclusions, and reviewing edits.
 - [Data formats and JSON Schemas](docs/formats.md) for programmatic use.

@@ -184,6 +184,7 @@ test("статья, закрытая в самом конце страницы, 
 
 describe("сборка и заливка на поддельном API", () => {
   let server: ReturnType<typeof Bun.serve>, vols: string, parses: Record<string, string>[], edits: Record<string, string>[];
+  let failParse: string;
   beforeAll(() => {
     server = Bun.serve({
       port: 0,
@@ -192,6 +193,7 @@ describe("сборка и заливка на поддельном API", () => {
         if (p.action === "parse") {
           parses.push(p);
           const m = p.text.match(/from=(\d+) to=(\d+) fromsection="([^"]*)"/)!;
+          if (m[3] === failParse) return Response.json({ error: { code: "test_parse_failure" } });
           const texts: Record<string, string> = { "чистая": "ЧИСТАЯ, вычитанный текст статьи", "длинная": "ДЛИННАЯ, начало продолжение статьи", "расходится": "РАСХОДИТСЯ, текст статьи и начало следующей статьи целиком" };
           const n = Array.from({ length: Number(m[2]) - Number(m[1]) + 1 }, (_, i) => Number(m[1]) + i);
           return Response.json({ parse: { text: html(n, texts[m[3]]) } });
@@ -207,6 +209,7 @@ describe("сборка и заливка на поддельном API", () => {
   afterAll(() => { server.stop(true); rmSync(vols, { recursive: true, force: true }); });
   beforeEach(async () => {
     vols = mkdtempSync(join(tmpdir(), "bse-pages-"));
+    failParse = "";
     parses = []; edits = [];
     await Bun.write(`${vols}/07/articles.jsonl`, fixture().map((a) => JSON.stringify(a)).join("\n") + "\n");
     await Bun.write(`${vols}/07/pages.json`, JSON.stringify(pagesFixture));
@@ -225,6 +228,37 @@ describe("сборка и заливка на поддельном API", () => {
     expect(r.code).toBe(0);
     expect(parses.length).toBe(0);
     expect(await Bun.file(`${vols}/07/manifest-pages.jsonl`).exists()).toBe(false);
+  });
+  test("офлайн и сложные включения сохраняют результаты предыдущей онлайн-сборки", async () => {
+    expect((await run("transclude.ts")).code).toBe(0);
+    const dir = `${vols}/07`;
+    const manifest = await Bun.file(`${dir}/manifest-pages.jsonl`).text();
+    const checks = await Bun.file(`${dir}/checks.jsonl`).text();
+    const row = JSON.parse(manifest.trim().split("\n")[0]);
+    const draft = await Bun.file(`${dir}/${row.file}`).text();
+    expect((await run("transclude.ts", "--offline")).code).toBe(0);
+    expect(await Bun.file(`${dir}/checks-offline.jsonl`).text()).toContain("local_pass");
+    const articles = fixture();
+    Object.assign(articles[0], { status: "review", reasons: ["таблица"] });
+    await Bun.write(`${dir}/articles.jsonl`, articles.map((a) => JSON.stringify(a)).join("\n") + "\n");
+    expect((await run("transclude-complex.ts", "--titles", "Чистая")).code).toBe(0);
+    const complex = JSON.parse((await Bun.file(`${dir}/manifest-pages-complex.jsonl`).text()).trim());
+    expect(complex.file).toStartWith("wiki-pages-complex/");
+    expect((await run("upload.ts", "--manifest", "pages-complex")).out).toContain("БСЭ1/Чистая");
+    expect(await Bun.file(`${dir}/manifest-pages.jsonl`).text()).toBe(manifest);
+    expect(await Bun.file(`${dir}/checks.jsonl`).text()).toBe(checks);
+    expect(await Bun.file(`${dir}/${row.file}`).text()).toBe(draft);
+  });
+  test("ошибка посреди онлайн-сборки оставляет прежний манифест пригодным для публикации", async () => {
+    expect((await run("transclude.ts")).code).toBe(0);
+    const dir = `${vols}/07`;
+    const manifest = await Bun.file(`${dir}/manifest-pages.jsonl`).text();
+    failParse = "длинная";
+    expect((await run("transclude.ts")).code).toBe(1);
+    expect(await Bun.file(`${dir}/manifest-pages.jsonl`).text()).toBe(manifest);
+    for (const line of manifest.trim().split("\n")) {
+      expect(await Bun.file(`${dir}/${JSON.parse(line).file}`).exists()).toBe(true);
+    }
   });
   test("в манифест попадает только прошедшее сверку, и ничего не правится", async () => {
     const r = await run("transclude.ts");

@@ -28,13 +28,13 @@ if (publish && !bot && limit > NO_BOT_LIMIT) throw new Error(`Без флага 
 if (!Number.isFinite(pauseS) || pauseS < 0 || (!testing && pauseS < (bot ? BOT_MIN_PAUSE_S : DEFAULT_PAUSE_S))) throw new Error(`Пауза не меньше ${bot ? BOT_MIN_PAUSE_S : DEFAULT_PAUSE_S} с`);
 
 const manifestKind = arg("manifest");
-if (manifestKind !== undefined && manifestKind !== "pages") throw new Error("--manifest принимает только значение pages");
-const manifest = await readJsonl<ManifestRow>(`${dir}/${manifestKind ? "manifest-pages.jsonl" : "manifest.jsonl"}`);
-if (!manifest.length) throw new Error(`Манифест пуст: сначала запустите ${manifestKind ? "transclude.ts" : "build.ts"}`);
+if (manifestKind !== undefined && manifestKind !== "pages" && manifestKind !== "pages-complex") throw new Error("--manifest принимает только значение pages или pages-complex");
+const manifest = await readJsonl<ManifestRow>(`${dir}/manifest${manifestKind ? `-${manifestKind}` : ""}.jsonl`);
+if (!manifest.length) throw new Error(`Манифест пуст: сначала запустите ${manifestKind === "pages-complex" ? "transclude-complex.ts" : manifestKind ? "transclude.ts" : "build.ts"}`);
 for (const [i, row] of manifest.entries()) {
   if (typeof row?.title !== "string" || !row.title.trim() || typeof row.page !== "string" || !row.page.trim()
       || typeof row.summary !== "string" || !row.summary.trim() || typeof row.file !== "string"
-      || !/^wiki(?:-pages)?\/[^/\\:]+\.wiki$/.test(row.file)) {
+      || !/^wiki(?:-pages(?:-complex)?)?\/[^/\\:]+\.wiki$/.test(row.file)) {
     throw new Error(`Некорректная строка манифеста: ${i + 1}`);
   }
 }

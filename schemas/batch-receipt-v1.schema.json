@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Wikisource Toolkit batch publication journal row v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "planSha256", "page", "revid", "at"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "planSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "page": { "type": "string", "minLength": 1 },
+    "revid": { "type": "integer", "minimum": 1 },
+    "at": { "type": "string", "format": "date-time" }
+  }
+}

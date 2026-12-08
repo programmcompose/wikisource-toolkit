@@ -1,4 +1,4 @@
-import { mkdir } from "node:fs/promises";
+import { mkdir, mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
 import { classify } from "../pipeline/prepare";
 import { BSE1 } from "../pipeline/profile";
@@ -76,8 +76,12 @@ const server = Bun.serve({
       }
     }
     if (params.get("action") === "query" && params.has("titles")) {
-      const pages = params.get("titles")!.split("|").map((title) => ({ title, missing: !existing.has(title) }));
-      return Response.json({ query: { pages } });
+      const results = params.get("titles")!.split("|").map((title) => {
+        const page = pages.find((item) => title === `${BSE1.pageNamespace}:${edition}/${item.n}`);
+        if (page) return { title, revisions: [{ revid: page.n, slots: { main: { content: page.content } } }] };
+        return { title, missing: !existing.has(title) };
+      });
+      return Response.json({ query: { pages: results } });
     }
     if (params.get("action") === "edit") edits++;
     return Response.json({ error: { code: "unexpected_demo_request" } }, { status: 400 });
@@ -85,7 +89,7 @@ const server = Bun.serve({
 });
 
 const run = async (script: string, ...args: string[]) => {
-  const child = Bun.spawn([process.execPath, join(import.meta.dir, "..", "pipeline", script), ...args], {
+  const child = Bun.spawn([process.execPath, join(import.meta.dir, "..", script), ...args], {
     env: {
       ...process.env, WS_API: String(server.url), WS_VOLS: volumes, WS_EVAL: evaluation,
       WS_TEST_MODE: "1", WS_RETRY_MS: "1", WS_BOT_USER: "", WS_BOT_PASS: "",
@@ -97,16 +101,22 @@ const run = async (script: string, ...args: string[]) => {
 };
 
 try {
-  await run("pilot.ts", "--dir", review, "--file", edition);
-  await run("transclude.ts", "--vol", "7");
-  await run("upload.ts", "--vol", "7", "--manifest", "pages");
-  await run("eval.ts", "score");
+  await run("pipeline/pilot.ts", "--dir", review, "--file", edition);
+  await run("pipeline/transclude.ts", "--vol", "7");
+  await run("pipeline/upload.ts", "--vol", "7", "--manifest", "pages");
+  await run("pipeline/eval.ts", "score");
+  const batch = join(await mkdtemp(join(output, "example-")), "batch");
+  await run("tools/wst.ts", "batch", "plan", "--manifest", join(volume, "manifest-pages.jsonl"), "--out", batch);
+  await run("tools/wst.ts", "batch", "check", "--dir", batch, "--json");
+  await run("tools/wst.ts", "batch", "audit", "--dir", batch, "--json");
   const checks = (await Bun.file(join(volume, "checks.jsonl")).text()).trim().split("\n").map((line) => JSON.parse(line));
   const expected = ["ready", "section_end_mismatch", "exists"];
-  if (checks.map((row) => row.code ?? row.status).join() !== expected.join() || edits) {
+  const batchResult = JSON.parse((await Bun.file(join(batch, "check.jsonl")).text()).trim());
+  if (checks.map((row) => row.code ?? row.status).join() !== expected.join() || batchResult.code !== "ready" || edits) {
     throw new Error("Результат примера расходится с ожидаемым");
   }
   console.log("Готово: .demo/review/index.html, .demo/vols/07/checks.jsonl, .demo/eval/report.md");
+  console.log(`Проверка учебной партии: ${join(batch, "review.html")}`);
 } finally {
   server.stop(true);
 }

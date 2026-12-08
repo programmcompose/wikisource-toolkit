@@ -3,7 +3,7 @@ import { resolve } from "path";
 import { BSE1 } from "./profile";
 
 export const API = process.env.WS_API ?? BSE1.api;
-export const USER_AGENT = process.env.WS_USER_AGENT ?? "WikisourceToolkit/0.1 (https://github.com/programmcompose/wikisource-toolkit)";
+export const USER_AGENT = process.env.WS_USER_AGENT ?? "WikisourceToolkit/0.2 (https://github.com/programmcompose/wikisource-toolkit)";
 const apiUrl = new URL(API);
 export const localTestMode = process.env.WS_TEST_MODE === "1" && ["localhost", "127.0.0.1", "[::1]"].includes(apiUrl.hostname);
 if (process.env.WS_TEST_MODE === "1" && !localTestMode) {
@@ -30,7 +30,10 @@ export function volArg(): number {
 // Все остальные ответы, включая отказы API, возвращает вызывающему коду.
 export class Client {
   cookies = new Map<string, string>();
-  constructor(private retryUnitMs = Number(process.env.WS_RETRY_MS ?? 30_000)) {}
+  constructor(
+    private retryUnitMs = Number(process.env.WS_RETRY_MS ?? 30_000),
+    private log = console.log,
+  ) {}
 
   async call(params: Record<string, string>, post = true): Promise<any> {
     const body = new URLSearchParams({ maxlag: "5", ...params, format: "json", formatversion: "2" });
@@ -45,7 +48,7 @@ export class Client {
       } catch (e) {
         // Сетевой сбой (отказ соединения, таймаут) — как и 429/5xx, ждём и повторяем.
         const backoff = this.retryUnitMs * (attempt + 1);
-        console.log(`  сеть недоступна (${String(e).slice(0, 60)}), жду ${backoff / 1000} с`);
+        this.log(`  сеть недоступна (${String(e).slice(0, 60)}), жду ${backoff / 1000} с`);
         await sleep(backoff);
         continue;
       }
@@ -58,19 +61,19 @@ export class Client {
       const backoff = Math.max(retryAfter, this.retryUnitMs * (attempt + 1));
       let text: string;
       try { text = await r.text(); } catch (e) {
-        console.log(`  обрыв ответа (${String(e).slice(0, 60)}), жду ${backoff / 1000} с`);
+        this.log(`  обрыв ответа (${String(e).slice(0, 60)}), жду ${backoff / 1000} с`);
         await sleep(backoff);
         continue;
       }
       let json: any;
       try { json = JSON.parse(text); } catch {
-        console.log(`  сервер ответил ${r.status} без JSON, жду ${backoff / 1000} с`);
+        this.log(`  сервер ответил ${r.status} без JSON, жду ${backoff / 1000} с`);
         await sleep(backoff);
         continue;
       }
       const code = json.error?.code;
       if (code === "maxlag" || code === "ratelimited" || code === "readonly") {
-        console.log(`  ${code}, жду ${backoff / 1000} с`);
+        this.log(`  ${code}, жду ${backoff / 1000} с`);
         await sleep(backoff);
         continue;
       }
