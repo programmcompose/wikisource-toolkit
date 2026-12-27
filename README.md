@@ -32,6 +32,8 @@ bun run wst --help
 | Собрать статьи из вручную вычитанных текстов | [`todo.ts`](pipeline/todo.ts), [`build.ts`](pipeline/build.ts) |
 | Создать страницы по манифесту или обновить страницы индекса | [`upload.ts`](pipeline/upload.ts), [`pilot-upload.ts`](pipeline/pilot-upload.ts) |
 | Проверить, одобрить и опубликовать воспроизводимую партию новых статей | [`wst batch`](docs/workflows.md#партия-с-фиксированным-планом) |
+| Найти дубли и вести очередь партий | [`wst queue`](docs/queue.md) |
+| Сохранить проверенные ревизии и полный текст статей | [`wst archive`](docs/queue.md#архив) |
 | Внести проверенные точечные замены с diff «до / после» | [`pagefix.ts`](tools/pagefix.ts) |
 | Перенести тело статьи на страницы индекса и сохранить включение | [`migrate.ts`](pipeline/migrate.ts) |
 | Сравнить OCR и предложенное исправление с эталоном | [`eval.ts`](pipeline/eval.ts), [методика](docs/evaluation.md) |

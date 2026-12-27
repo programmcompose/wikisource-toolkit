@@ -1,9 +1,10 @@
 // Общий клиент API Викитеки и пути к данным томов.
 import { resolve } from "path";
+import { lockPublisher } from "./lock";
 import { BSE1 } from "./profile";
 
 export const API = process.env.WS_API ?? BSE1.api;
-export const USER_AGENT = process.env.WS_USER_AGENT ?? "WikisourceToolkit/0.3 (https://github.com/programmcompose/wikisource-toolkit)";
+export const USER_AGENT = process.env.WS_USER_AGENT ?? "WikisourceToolkit/0.4 (https://github.com/programmcompose/wikisource-toolkit)";
 const apiUrl = new URL(API);
 export const localTestMode = process.env.WS_TEST_MODE === "1" && ["localhost", "127.0.0.1", "[::1]"].includes(apiUrl.hostname);
 if (process.env.WS_TEST_MODE === "1" && !localTestMode) {
@@ -84,6 +85,7 @@ export class Client {
 }
 
 export async function login(api: Client, user: string, pass: string): Promise<void> {
+  lockPublisher(API, api);
   const loginToken = (await api.call({ action: "query", meta: "tokens", type: "login" })).query.tokens.logintoken;
   const res = await api.call({ action: "login", lgname: user, lgpassword: pass, lgtoken: loginToken });
   if (res.login?.result !== "Success") throw new Error(`Вход не удался: ${res.login?.result ?? "нет ответа"}. ${res.login?.reason ?? ""}`);

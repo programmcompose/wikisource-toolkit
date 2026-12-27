@@ -1,12 +1,13 @@
 import { appendFile, lstat, mkdir, mkdtemp, realpath, rename, rm } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { API, Client, csrfToken, localTestMode, login, sleep } from "../pipeline/lib";
+import { lockPublisher } from "../pipeline/lock";
 import { BSE1 } from "../pipeline/profile";
 import type { ManifestRow } from "../pipeline/build";
 
-type Options = { dir?: string; manifest?: string; out?: string; approve?: string; limit?: string; json?: boolean; "page-namespace"?: string };
+export type Options = { dir?: string; manifest?: string; out?: string; approve?: string; limit?: string; json?: boolean; "page-namespace"?: string };
 type Source = { page: string; revid: number };
-type Operation = Omit<ManifestRow, "file"> & { sha256: string; renderSha256: string; sources: Source[] };
+export type Operation = Omit<ManifestRow, "file"> & { sha256: string; renderSha256: string; sources: Source[] };
 type Plan = { schemaVersion: 1; api: string; operations: Operation[] };
 type Receipt = { schemaVersion: 1; planSha256: string; page: string; revid: number; at: string };
 type Code = "ready" | "verified" | "pending" | "payload_changed" | "source_changed" | "target_exists"
@@ -14,7 +15,7 @@ type Code = "ready" | "verified" | "pending" | "payload_changed" | "source_chang
 type Result = { page: string; code: Code; revid?: number; source?: string };
 type Live = { revid: number; content: string };
 
-const sha = (data: string) => new Bun.CryptoHasher("sha256").update(data).digest("hex");
+export const sha = (data: string) => new Bun.CryptoHasher("sha256").update(data).digest("hex");
 const validSha = (hash: unknown): hash is string => typeof hash === "string" && /^[0-9a-f]{64}$/.test(hash);
 const validTitle = (title: unknown): title is string =>
   typeof title === "string" && title.trim() === title && title.length > 0 && !/[|#\[\]{}<>\x00-\x1f]/.test(title);
@@ -40,7 +41,7 @@ function sourceTitles(text: string, namespace: string) {
   return [...pages];
 }
 
-async function lookup(api: Client, titles: string[]): Promise<Map<string, Live | null>> {
+export async function lookup(api: Client, titles: string[]): Promise<Map<string, Live | null>> {
   const result = new Map<string, Live | null>();
   for (let i = 0; i < titles.length; i += 50) {
     const batch = titles.slice(i, i + 50);
@@ -77,7 +78,7 @@ function validateOperation(value: Operation): boolean {
     && new Set(value.sources.map((source) => source.page)).size === value.sources.length;
 }
 
-async function load(dir: string) {
+export async function load(dir: string) {
   const data = await Bun.file(join(dir, "plan.json")).text();
   const plan: Plan = JSON.parse(data);
   if (plan?.schemaVersion !== 1 || !Array.isArray(plan.operations) || !plan.operations.length
@@ -89,8 +90,7 @@ async function load(dir: string) {
   return { plan, hash: sha(data) };
 }
 
-async function makePlan(api: Client, manifest: string, dir: string, namespace: string) {
-  if (!validTitle(namespace) || namespace.includes(":")) throw new Error("Некорректное имя пространства Страница");
+export async function readManifest(manifest: string) {
   const rows = (await Bun.file(manifest).text()).split(/\r?\n/).filter((line) => line.trim()).map((line, i) => {
     const row: ManifestRow = JSON.parse(line);
     if (!row || !validTitle(row.page) || !nonempty(row.title) || !nonempty(row.summary)
@@ -99,6 +99,23 @@ async function makePlan(api: Client, manifest: string, dir: string, namespace: s
     }
     return row;
   });
+  if (!rows.length) throw Error("Пустой манифест");
+  return rows;
+}
+
+export async function sourceText(parent: string, row: ManifestRow) {
+  const file = await realpath(join(parent, row.file));
+  const location = relative(parent, file).split(sep);
+  if (location.length !== 2 || !/^wiki(?:-pages(?:-complex)?)?$/.test(location[0])) {
+    throw new Error(`Файл манифеста за пределами каталога викитекста: ${row.file}`);
+  }
+  const text = await Bun.file(file).text();
+  return text;
+}
+
+export async function makePlan(api: Client, manifest: string, dir: string, namespace: string, rows?: ManifestRow[]) {
+  if (!validTitle(namespace) || namespace.includes(":")) throw new Error("Некорректное имя пространства Страница");
+  rows ??= await readManifest(manifest);
   if (!rows.length || new Set(rows.map((row) => row.page)).size !== rows.length) throw new Error("Манифест пуст или содержит повторяющиеся страницы");
   if (await lstat(dir).catch((error) => { if (error.code !== "ENOENT") throw error; })) throw new Error(`Каталог уже существует: ${dir}`);
   const parent = await realpath(dirname(manifest));
@@ -107,12 +124,7 @@ async function makePlan(api: Client, manifest: string, dir: string, namespace: s
   const operations: Operation[] = [];
   try {
     for (const row of rows) {
-      const file = await realpath(join(parent, row.file));
-      const location = relative(parent, file).split(sep);
-      if (location.length !== 2 || !/^wiki(?:-pages(?:-complex)?)?$/.test(location[0])) {
-        throw new Error(`Файл манифеста за пределами каталога викитекста: ${row.file}`);
-      }
-      const text = await Bun.file(file).text();
+      const text = await sourceText(parent, row);
       if (!safePayload(text)) throw new Error(`Недопустимый викитекст: ${row.page}`);
       const titles = sourceTitles(text, namespace);
       const snapshot = await lookup(api, titles);
@@ -135,7 +147,7 @@ async function makePlan(api: Client, manifest: string, dir: string, namespace: s
   }
 }
 
-async function readReceipts(dir: string, hash: string, plan: Plan) {
+export async function readReceipts(dir: string, hash: string, plan: Plan) {
   const file = Bun.file(join(dir, "journal.jsonl"));
   const rows = await file.exists() ? (await file.text()).split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line) as Receipt) : [];
   const receipts = new Map<string, number>();
@@ -149,7 +161,7 @@ async function readReceipts(dir: string, hash: string, plan: Plan) {
   return receipts;
 }
 
-async function inspect(api: Client, dir: string, op: Operation, receipt?: number, audit = false) {
+export async function inspect(api: Client, dir: string, op: Operation, receipt?: number, audit = false) {
   const result = (code: Code, extra?: Omit<Result, "code" | "page">) => ({ page: op.page, code, ...extra });
   const file = Bun.file(payload(dir, op.sha256));
   const text = await file.exists() ? await file.text() : "";
@@ -176,6 +188,12 @@ const escape = (text: string) => Bun.escapeHTML(text);
 const allowed = (result: Result) => result.code === "ready" || result.code === "verified" || result.code === "pending";
 
 export async function runBatch(command: string, options: Options) {
+  const api = new Client(undefined, console.error);
+  const release = command === "publish" ? lockPublisher(API, api) : undefined;
+  try { await executeBatch(command, options, api); } finally { release?.(); }
+}
+
+async function executeBatch(command: string, options: Options, api: Client) {
   const accepted: Record<string, string[]> = {
     plan: ["manifest", "out", "page-namespace"],
     check: ["dir"], audit: ["dir"], publish: ["dir", "approve", "limit"],
@@ -183,7 +201,6 @@ export async function runBatch(command: string, options: Options) {
   if (!Object.hasOwn(accepted, command) || Object.keys(options).some((key) => key !== "json" && !accepted[command].includes(key))) {
     throw new Error("Неверные параметры партии. Справка: bun run wst --help");
   }
-  const api = new Client(undefined, console.error);
   if (command === "plan") {
     if (!options.manifest || !options.out) throw new Error("Укажите --manifest FILE и --out DIR");
     const dir = resolve(options.out);
@@ -203,6 +220,15 @@ export async function runBatch(command: string, options: Options) {
   };
 
   if (command === "publish") {
+    const queueFile = Bun.file(join(dirname(dir), "queue.json"));
+    if (await Bun.file(join(dir, "queue-member")).exists()) {
+      if (!await queueFile.exists()) throw Error("Нет состояния очереди");
+      const state = await queueFile.json();
+      if (state.api !== API || state.version !== 1 || state.plans?.[state.current] !== hash
+        || join(dirname(dir), String(state.current + 1).padStart(4, "0")) !== dir) {
+        throw Error("Публиковать можно только текущую партию очереди");
+      }
+    }
     const limit = Number(options.limit);
     if (options.approve !== hash || !positiveInt(limit) || limit > 50) {
       throw new Error("Укажите --approve с SHA-256 проверенного плана и --limit от 1 до 50");

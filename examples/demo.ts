@@ -109,6 +109,13 @@ try {
   await run("tools/wst.ts", "batch", "plan", "--manifest", join(volume, "manifest-pages.jsonl"), "--out", batch);
   await run("tools/wst.ts", "batch", "check", "--dir", batch, "--json");
   await run("tools/wst.ts", "batch", "audit", "--dir", batch, "--json");
+  const queue = join(batch, "..", "queue");
+  await run("tools/wst.ts", "queue", "init", "--manifest", join(volume, "manifest-pages.jsonl"), "--out", queue, "--json");
+  await run("tools/wst.ts", "queue", "next", "--dir", queue, "--json");
+  await run("tools/wst.ts", "queue", "status", "--dir", queue, "--json");
+  const state = await Bun.file(join(queue, "queue.json")).json();
+  if (state.current !== 0 || state.plans.length !== 1) throw Error("Ожидалась одна открытая партия");
+  console.log("Отчёт очереди: " + join(queue, "status.md"));
   const checks = (await Bun.file(join(volume, "checks.jsonl")).text()).trim().split("\n").map((line) => JSON.parse(line));
   const expected = ["ready", "section_end_mismatch", "exists"];
   const batchResult = JSON.parse((await Bun.file(join(batch, "check.jsonl")).text()).trim());

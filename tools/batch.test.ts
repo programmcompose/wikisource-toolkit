@@ -54,10 +54,11 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-async function run(...args: string[]) {
-  const proc = Bun.spawn([process.execPath, join(import.meta.dir, "wst.ts"), "batch", ...args, "--json"], {
+const run = (...args: string[]) => cli("batch", ...args);
+async function cli(...args: string[]) {
+  const proc = Bun.spawn([process.execPath, join(import.meta.dir, "wst.ts"), ...args, "--json"], {
     stdout: "pipe", stderr: "pipe",
-    env: { ...process.env, WS_API: String(server.url), WS_TEST_MODE: "1", WS_RETRY_MS: "1", WS_BOT_USER: "u", WS_BOT_PASS: "p" },
+    env: { ...process.env, WS_PUBLISH_LOCK: join(dir, "publish.lock"), WS_API: String(server.url), WS_TEST_MODE: "1", WS_RETRY_MS: "1", WS_BOT_USER: "u", WS_BOT_PASS: "p" },
   });
   const [out, stderr, status] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
   return { status, stderr, rows: out.trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) };
@@ -125,4 +126,110 @@ test("batch: аудит обнаруживает изменение рендер
   const audit = await inspect("audit");
   expect(audit.status).toBe(2);
   expect(audit.rows.map((row) => row.code)).toEqual(["render_changed", "matching_unrecorded"]);
+});
+
+const initialize = () => cli("queue", "init", "--manifest", join(dir, "manifest-pages.jsonl"), "--out", join(dir, "queue"), "--count", "1");
+const queue = (cmd: string) => cli("queue", cmd, "--dir", join(dir, "queue"));
+const send = (batch: { dir: string; planSha256: string }) =>
+  run("publish", "--dir", batch.dir, "--approve", batch.planSha256, "--limit", "1");
+
+test("очередь: повторный запуск, порядок, проверка ревизий и завершение", async () => {
+  expect((await initialize()).rows[0]).toMatchObject({ batches: 2, articles: 2 });
+  const first = (await queue("next")).rows[0].active;
+  expect((await queue("next")).rows[0].active).toEqual(first);
+  const second = (await queue("status")).rows[0].batches[1];
+  expect((await send(second)).status).toBe(1);
+  expect(edits).toHaveLength(0);
+  expect((await send(first)).status).toBe(0);
+  const saved = wiki.get("Пример")!;
+  wiki.set("Пример", { ...saved, id: 999 });
+  expect((await queue("next")).stderr).toContain("published_changed");
+  wiki.set("Пример", saved);
+  expect((await queue("next")).rows[0].active).toEqual(second);
+  expect((await send(second)).status).toBe(0);
+  expect((await queue("next")).rows[0]).toMatchObject({ closed: 2, active: null, remaining: 0 });
+  expect((await queue("status")).rows[0]).toMatchObject({ total: 2, recorded: 2 });
+});
+
+test("очередь: пропускает пустые и существующие статьи", async () => {
+  wiki.set("Пример", { id: 20, text: "Существует" });
+  await Bun.write(join(dir, "wiki-pages", "2.wiki"), "  ");
+  const info = (await initialize()).rows[0];
+  expect(info.batches).toBe(0);
+  expect(info.skipped.map((f: any) => f.reason)).toEqual(["empty", "existing"]);
+  expect((await queue("next")).rows[0].active).toBeNull();
+});
+
+test("очередь: совпадения текста и названия требуют разбора", async () => {
+  await Bun.write(join(dir, "wiki-pages", "2.wiki"), text);
+  expect((await initialize()).rows[0].findings[0].reason).toBe("text");
+  const file = join(dir, "manifest-pages.jsonl");
+  await Bun.write(file, (await Bun.file(file).text()).replaceAll("Другое", "пример"));
+  const result = await cli("queue", "duplicates", "--manifest", file);
+  expect(result.status).toBe(2);
+  expect(result.rows[0].findings[0].reason).toBe("title");
+  expect(await Bun.file(join(dir, "queue", "queue.json")).exists()).toBe(false);
+});
+
+test("публикация: чужая блокировка не снимается, своя снимается после отказа", async () => {
+  const hash = await plan();
+  const file = join(dir, "publish.lock");
+  await Bun.write(file, "other");
+  expect((await publish(hash)).stderr).toContain("Блокировка занята");
+  expect(await Bun.file(file).text()).toBe("other");
+  expect(edits).toHaveLength(0);
+  await rm(file);
+  failOn = "Пример";
+  expect((await publish(hash)).status).toBe(1);
+  expect(await Bun.file(file).exists()).toBe(false);
+});
+
+test("архив: полный текст включения, ревизии, запрет перезаписи и порча файла", async () => {
+  const hash = await plan();
+  const dest = join(dir, "archive");
+  const save = () => cli("archive", "export", "--dir", join(dir, "batch"), "--out", dest, "--edition", "Пример", "--volume", "1");
+  const check = () => cli("archive", "verify", "--dir", dest);
+  expect((await save()).status).toBe(1);
+  expect((await publish(hash)).status).toBe(0);
+  renderSaved = "<p>Замена</p>";
+  expect((await save()).stderr).toContain("render_changed");
+  renderSaved = preview;
+  const exported = await save();
+  expect(exported.stderr).toBe("");
+  expect(exported.rows[0].verified).toBe(2);
+  expect((await save()).status).toBe(1);
+  expect((await check()).status).toBe(0);
+  const entry = (await Bun.file(join(dest, "catalog.json")).json()).entries[0];
+  expect(entry.sources).toEqual([{ page: source, revid: 8 }]);
+  expect(entry.url).toContain("oldid=101");
+  expect(await Bun.file(join(dest, entry.wiki)).text()).toBe(text);
+  expect(await Bun.file(join(dest, entry.txt)).text()).toBe("Проверенный текст.\n");
+  await Bun.write(join(dest, entry.txt), "Замена");
+  expect((await check()).status).toBe(1);
+});
+
+test("отчёт очереди отражает журнал и обнаруживает изменение плана", async () => {
+  await initialize();
+  const status = (await queue("status")).rows[0];
+  expect(status.remaining).toBe(2);
+  expect(await Bun.file(join(dir, "queue", "status.md")).text()).toContain("| 1 | 1 | 0 | 1 | Текущая |");
+  const path = join(status.active.dir, "plan.json");
+  await Bun.write(path, (await Bun.file(path).text()) + " ");
+  expect((await queue("next")).stderr).toContain("План изменён");
+});
+
+test("конфликт при подготовке второй партии не оставляет частичную очередь", async () => {
+  await Bun.write(join(dir, "wiki-pages", "2.wiki"), "<noinclude>закрытый текст</noinclude>");
+  expect((await initialize()).status).toBe(1);
+  expect(await Bun.file(join(dir, "queue", "0001", "plan.json")).exists()).toBe(false);
+  await Bun.write(join(dir, "wiki-pages", "2.wiki"), "Исправлено");
+  expect((await initialize()).status).toBe(0);
+});
+
+test("архив отделяет ячейки, сохраняет буквы и исключает служебные элементы", async () => {
+  const { plainText } = await import("./archive");
+  const html = '<style>css</style><span class="pagenumber">17</span><p>В&#1123;ра &amp; труд</p>'
+    + '<table><tr><td>А</td><td>600</td></tr><tr><td>Б</td><td>900</td></tr></table>';
+  expect(await plainText(html)).toBe("Вѣра & труд\nА\t600\nБ\t900\n");
+  await expect(plainText("<style>css</style>")).rejects.toThrow("самостоятельного текста");
 });
