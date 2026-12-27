@@ -14,6 +14,7 @@ import { resolve } from "path";
 import { Client, arg, csrfToken, flag, login, sleep, localTestMode } from "./lib";
 import { BSE1 } from "./profile";
 import { sectionTags } from "./pilot";
+import { pageBody, pageTransfer } from "./parse";
 import { pageLevel } from "./summary";
 
 const MAX_PAGES = 5;
@@ -79,6 +80,17 @@ export function sectionGaps(model: string, live: string, prev: string, next: str
   return gaps;
 }
 
+// Учитываем только правки, которые попадут в этот запуск после --limit.
+export function checkUploadTransfers(queue: { n: number; text: string }[], live: (n: number) => string) {
+  const planned = new Map(queue.map(q => [q.n, q.text]));
+  const body = (n: number) => pageBody(planned.get(n) ?? live(n));
+  for (const n of new Set(queue.flatMap(q => [q.n - 1, q.n]))) {
+    if (pageTransfer(body(n), body(n + 1)).problem) {
+      throw Error("Не совпадают половины переноса на стр. " + n + "–" + (n + 1));
+    }
+  }
+}
+
 if (import.meta.main) {
   const testing = localTestMode;
   const dir = resolve(arg("dir") ?? ".");
@@ -141,6 +153,7 @@ if (import.meta.main) {
     if (page) for (const g of sectionGaps(model, page.content, live.get(title(n - 1))?.content ?? "", live.get(title(n + 1))?.content ?? "")) console.log(`  ${g}`);
     if (d.status === "ready") queue.push({ n, text: target.replace(/\r\n/g, "\n").trim(), revid: page!.revid, timestamp: page!.timestamp });
   }
+  checkUploadTransfers(queue.slice(0, limit), n => live.get(title(n))?.content ?? "");
   console.log(`К заливке: ${queue.length}.`);
   if (!publish) {
     console.log("Режим проверки: на сайте ничего не изменено.");

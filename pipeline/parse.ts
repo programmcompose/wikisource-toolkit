@@ -94,7 +94,7 @@ export function buildStream(pages: Page[]): Stream {
     const quality = p.content.match(/pagequality level="(\d)"/)?.[1] ?? "-";
     const body = p.content.replace(/<noinclude>[\s\S]*?<\/noinclude>/g, "").replace(TQ_MARK, "").trim();
     // Перенос слова между страницами: «фон-» + «ды» = «фонды».
-    if (/[а-яё]-$/i.test(text) && /^[а-яё]/.test(body)) text = text.slice(0, -1);
+    if (/\p{L}-$/u.test(text) && /^\p{Ll}/u.test(body)) text = text.slice(0, -1);
     else if (text) text += " ";
     pageAt.push({ offset: text.length, file: p.file, n: p.n, quality });
     let last = 0;
@@ -231,7 +231,8 @@ export const words = (s: string): string[] =>
   s.replace(/<[^>]+>/g, " ")
     .replace(/\{\{razr2?\|([^}]*)\}\}/g, "$1")
     .replace(/\{\{lsafe\|(?:[^|}]*\|)?([^}]*)\}\}/g, "$1")
-    .toLowerCase().match(/[а-яёa-z0-9]+/g) ?? [];
+    .replace(/−/g, "-")
+    .normalize("NFC").toLowerCase().match(/[\p{L}\p{M}\p{N}]+|(?<=\p{N})[.,:/–-](?=\p{N})|[+−-](?=\p{N})|[%‰]/gu) ?? [];
 
 function commonWords(a: string[], b: string[]): number {
   const count = new Map<string, number>();
@@ -254,14 +255,15 @@ export function changedShare(fixed: string, ocr: string): number {
 // ---------- включение вычитанных страниц через <pages> ----------
 
 export type TranscludePlan = { index: string; from: number; to: number; section: string };
-export type PlanResult = { plan: TranscludePlan; text: string } | {
+export type Transclusion = { plan: TranscludePlan; fragments: string[] };
+export type PlanResult = (Transclusion & { text: string }) | {
   problem: string;
   code: "no_pages" | "multiple_indexes" | "nonconsecutive_pages" | "nested_section" | "invalid_section_tag"
-    | "invalid_section_start" | "duplicate_section_end" | "section_end_mismatch" | "invalid_section_order" | "text_outside_section";
+    | "invalid_section_start" | "duplicate_section_end" | "section_end_mismatch" | "invalid_section_order" | "text_outside_section" | "transfer_mismatch";
 };
 
 export const STRICT_TAG = /<section\s+(begin|end)="([^"]*)"\s*\/>/g;
-const pageBody = (content: string) => content.replace(/<noinclude>[\s\S]*?<\/noinclude>/g, "");
+export const pageBody = (content: string) => content.replace(/<noinclude>[\s\S]*?<\/noinclude>/g, "");
 const isBlank = (s: string) => !s.replace(STRICT_TAG, "").replace(TQ_MARK, "").replace(/\{\{\s*nop\s*\}\}/gi, "").trim();
 
 // Тег <pages> берёт с первой страницы секцию целиком, а с последней всё до её конца. Если на странице
@@ -301,16 +303,76 @@ export function planTransclusion(section: string, pages: Page[], innerSections =
   }
 
   const start = beginTag.index! + beginTag[0].length;
-  const pieces = last === 0
+  const fragments = last === 0
     ? [bodies[0].slice(start, endTag.index!)]
     : [bodies[0].slice(start), ...bodies.slice(1, last), bodies[last].slice(0, endTag.index!)];
+  const transferProblem = checkTransfers(fragments, pages[0].n);
+  if (transferProblem) return { code: "transfer_mismatch", problem: transferProblem };
   let text = "";
-  for (const piece of pieces.map((s) => s.trim())) {
-    if (/[а-яё]-$/i.test(text) && /^[а-яё]/.test(piece)) text = text.slice(0, -1);
+  for (const piece of fragments.map((s) => s.trim())) {
+    if (/\p{L}-$/u.test(text) && /^\p{Ll}/u.test(piece)) text = text.slice(0, -1);
     else if (text) text += " ";
     text += piece;
   }
-  return { plan: { index: pages[0].file, from: pages[0].n, to: pages[last].n, section }, text };
+  return { plan: { index: pages[0].file, from: pages[0].n, to: pages[last].n, section }, text, fragments };
+}
+
+const dropComments = (text: string) => text.replace(/<!--[\s\S]*?-->/g, "");
+const transferEnd = /\{\{\s*перенос\s*(?:\|([^{}]*))?\}\}\s*$/i;
+const transferStart = /^\s*(?:\{\{\s*nop\s*\}\}\s*)?\{\{\s*перенос2\s*(?:\|([^{}]*))?\}\}/i;
+
+function transferArgs(source: string) {
+  const args = new Map<string, string>();
+  let position = 0;
+  for (const part of source.split("|")) {
+    const eq = part.indexOf("=");
+    if (eq < 0) args.set(String(++position), part.trim());
+    else args.set(part.slice(0, eq).trim(), part.slice(eq + 1).trim());
+  }
+  return args;
+}
+
+export function pageTransfer(before: string, after: string): { problem: boolean; word?: string } {
+  const end = transferEnd.exec(dropComments(before));
+  const start = transferStart.exec(dropComments(after));
+  if (!end && !start) return { problem: false };
+  if (!end || !start) return { problem: true };
+  const a = transferArgs(end[1] ?? ""), b = transferArgs(start[1] ?? "");
+  const first = a.get("1"), second = a.get("2");
+  if (!first || !second || ["1", "2", "pre", "style"].some((key) => (a.get(key) ?? "") !== (b.get(key) ?? ""))) {
+    return { problem: true };
+  }
+  return { problem: false, word: (a.get("pre") ?? "") + first + second };
+}
+
+export function checkTransfers(fragments: string[], first: number): string | undefined {
+  if (pageTransfer("", fragments[0] ?? "").problem) return `половина переноса в начале статьи на стр. ${first}`;
+  for (let i = 1; i < fragments.length; i++) {
+    if (pageTransfer(fragments[i - 1], fragments[i]).problem) return `не совпадают половины переноса на стр. ${first + i - 1}–${first + i}`;
+  }
+  const last = fragments.length - 1;
+  if (pageTransfer(fragments[last] ?? "", "").problem) return `половина переноса в конце статьи на стр. ${first + last}`;
+}
+
+// В готовой статье обе половины дают одно слово на стыке страниц.
+function renderedFragments(fragments: string[]): { text: string[]; joins: string[] } {
+  const text = fragments.map((fragment) => dropComments(fragment).trim());
+  const joins: number[] = [];
+  for (let i = 1; i < text.length; i++) {
+    const { word } = pageTransfer(text[i - 1], text[i]);
+    if (word) {
+      text[i - 1] = text[i - 1].replace(transferEnd, "");
+      text[i] = text[i].replace(transferStart, () => word);
+      joins.push(i);
+      continue;
+    }
+    const raw = /(\p{L}+)-$/u.exec(text[i - 1]);
+    if (raw && /^\p{Ll}/u.test(text[i])) {
+      text[i - 1] = text[i - 1].slice(0, raw.index);
+      text[i] = raw[1] + text[i];
+    }
+  }
+  return { text, joins: joins.map(i => text[i]) };
 }
 
 export const renderPagesTag = (p: TranscludePlan) =>
@@ -324,10 +386,17 @@ const dropTableMarkup = (s: string) =>
     .replace(/\|\||!!/g, " ")
     .replace(/^[|!]/gm, " ");
 
+function entity(raw: string) {
+  if (raw === "&minus;") return "-";
+  if (!raw.startsWith("&#")) return " ";
+  const code = Number(raw.slice(2, -1).replace(/^x/i, "0x"));
+  return code <= 0x10ffff ? String.fromCodePoint(code) : " ";
+}
+
 export const readerWords = (wikitext: string): string[] =>
   words(dropTableMarkup(wikitext)
     .replace(STRICT_TAG, " ")
-    .replace(/&(?:[a-z]+|#\d+|#x[0-9a-f]+);/gi, " ")
+    .replace(/&(?:[a-z]+|#\d+|#x[0-9a-f]+);/gi, entity)
     .replace(/\{\{\s*перенос2?\s*\|([^|{}]*)\|([^|{}]*)[^{}]*\}\}/gi, "$1$2")
     .replace(/\{\{\s*lsafe\s*\|(?:[^|{}]*\|)?(?:БСЭ1\/)?([^|{}]*)\}\}/gi, "$1")
     .replace(/\{\{[^|{}]*\}\}/g, " ")
@@ -339,7 +408,7 @@ const htmlWords = (html: string): string[] =>
   words(html
     .replace(/<style[\s\S]*?<\/style>/g, " ")
     .replace(/<span class="[^"]*pagenumber[^"]*"[^>]*>.*?<\/span>/g, " ")
-    .replace(/&(?:[a-z]+|#\d+|#x[0-9a-f]+);/gi, " "));
+    .replace(/&(?:[a-z]+|#\d+|#x[0-9a-f]+);/gi, entity));
 
 // Примечания редакторов Викитеки не часть текста БСЭ: в вики-тексте они стоят посреди статьи, а на сайте
 // уходят в список в конце и сдвигают последние слова. При сверке их убирают с обеих сторон.
@@ -356,9 +425,6 @@ const dropRenderedNotes = (html: string) =>
     .replace(/<ol class="references">[\s\S]*?<\/ol>/g, " ");
 
 const MIN_PROOFREAD_LEVEL = 3;
-const ALLOWED_WORD_DIFF = 2;
-const ALLOWED_DIFF_SHARE = 0.02;
-
 // Сверяет готовый HTML от action=parse с ожидаемым текстом и номерами страниц. Возвращает список расхождений.
 export function checkRendered(expected: string, html: string, plan: TranscludePlan, minLevel = MIN_PROOFREAD_LEVEL): string[] {
   const problems: string[] = [];
@@ -378,8 +444,35 @@ export function checkRendered(expected: string, html: string, plan: TranscludePl
   const edge = (w: string[]) => [w.slice(0, 2).join(" "), w.slice(-2).join(" ")];
   if (edge(e)[0] !== edge(r)[0]) problems.push(`другое начало: «${edge(r)[0]}» вместо «${edge(e)[0]}»`);
   if (edge(e)[1] !== edge(r)[1]) problems.push(`другой конец: «${edge(r)[1]}» вместо «${edge(e)[1]}»`);
-  const diff = Math.max(e.length, r.length) - commonWords(e, r);
-  if (diff > Math.max(ALLOWED_WORD_DIFF, e.length * ALLOWED_DIFF_SHARE)) problems.push(`расходится слов: ${diff} из ${e.length}`);
+  let i = 0;
+  while (i < e.length && e[i] === r[i]) i++;
+  if (i !== e.length || i !== r.length) {
+    const context = (words: string[]) => words.slice(i, i + 5).join(" ") || "конец текста";
+    problems.push("Слово " + (i + 1) + ": «" + context(r) + "» вместо «" + context(e) + "»");
+  }
+  return problems;
+}
+
+export function checkTransclusion({ plan, fragments }: Transclusion, html: string): string[] {
+  const problem = checkTransfers(fragments, plan.from);
+  if (problem) return [problem];
+  const { text, joins } = renderedFragments(fragments);
+  const problems = checkRendered(text.join(" "), html, plan);
+  const visible = ["", ...htmlWords(dropRenderedNotes(html)), ""].join(" ");
+  const probeWords = (fragment: string) => readerWords(dropEditorNotes(fragment));
+  const ordered = (probes: string[][]) => {
+    let offset = 0;
+    for (const probe of probes) {
+      if (!probe.length) continue;
+      const phrase = " " + probe.join(" ") + " ";
+      const at = visible.indexOf(phrase, offset);
+      if (at < 0) return false;
+      offset = at + phrase.length - 1;
+    }
+    return true;
+  };
+  if (!ordered(text.map((fragment) => probeWords(fragment).slice(-8)))) problems.push("концы фрагментов отсутствуют или идут не по порядку");
+  if (!ordered(joins.map((fragment) => probeWords(fragment).slice(0, 4)))) problems.push("в HTML нарушен перенос слова на стыке страниц");
   return problems;
 }
 

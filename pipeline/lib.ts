@@ -3,7 +3,7 @@ import { resolve } from "path";
 import { BSE1 } from "./profile";
 
 export const API = process.env.WS_API ?? BSE1.api;
-export const USER_AGENT = process.env.WS_USER_AGENT ?? "WikisourceToolkit/0.2 (https://github.com/programmcompose/wikisource-toolkit)";
+export const USER_AGENT = process.env.WS_USER_AGENT ?? "WikisourceToolkit/0.3 (https://github.com/programmcompose/wikisource-toolkit)";
 const apiUrl = new URL(API);
 export const localTestMode = process.env.WS_TEST_MODE === "1" && ["localhost", "127.0.0.1", "[::1]"].includes(apiUrl.hostname);
 if (process.env.WS_TEST_MODE === "1" && !localTestMode) {

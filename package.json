@@ -1,6 +1,6 @@
 {
   "name": "wikisource-toolkit",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "ProofreadPage, OCR review and Wikisource batch publishing tools",
   "license": "MIT",

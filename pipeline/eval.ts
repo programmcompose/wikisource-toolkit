@@ -4,9 +4,10 @@
 // Рабочий порядок: модель получает скан и ocr/ID.txt и пишет model/ID.txt, не видя gold/ID.txt.
 // Эталон: последняя правка страницы уровня 3–4. OCR: последняя правка уровня 1 перед первой вычитанной.
 import { existsSync, readdirSync } from "fs";
-import { mkdir } from "fs/promises";
+import { fingerprint, fetchScan, resumeSample, sampleId, saveJsonl } from "./sample";
+import { appendFile, mkdir } from "fs/promises";
 import { resolve } from "path";
-import { Client, arg, sleep, USER_AGENT } from "./lib";
+import { Client, arg, localTestMode, sleep } from "./lib";
 import type { Page } from "./parse";
 
 const ROOT = resolve(import.meta.dir, "..");
@@ -243,8 +244,9 @@ export function pickOrder(pages: Eligible[], rand: () => number): Eligible[] {
 
 async function sample() {
   const n = Number(arg("n") ?? 30), seed = Number(arg("seed") ?? 20261104);
+  if (!Number.isSafeInteger(n) || n < 1 || !Number.isSafeInteger(seed)) throw Error("Проверьте --n и --seed");
   for (const d of ["gold", "ocr", "scans", "model"]) await mkdir(`${EVAL}/${d}`, { recursive: true });
-  const vols = `${ROOT}/vols`;
+  const vols = process.env.WS_VOLS ?? resolve(ROOT, "vols");
   const all: Eligible[] = [];
   for (const v of readdirSync(vols)) {
     if (!existsSync(`${vols}/${v}/pages.json`)) continue;
@@ -252,14 +254,17 @@ async function sample() {
   }
   const order = pickOrder(all, rng(seed));
   const api = new Client();
-  const picked: Sample[] = [];
+  const { checkpoint, picked, seen } = await resumeSample(EVAL, seed, order, arg("exclude"));
+  picked.splice(n);
   const skipped: Record<string, number> = {};
-  const usedVols = new Map<string, number>();
+  const usedVols = new Set(picked.map(p => p.vol));
   for (const e of order) {
     if (picked.length >= n) break;
+    const id = sampleId(e);
+    if (seen.has(id)) continue;
     const title = `Страница:${e.file}/${e.n}`;
     const j = await api.call({ action: "query", prop: "revisions", titles: title, rvprop: "ids|user|content", rvslots: "main", rvlimit: "50", rvdir: "newer" });
-    await sleep(1500);
+    await sleep(localTestMode ? 0 : 1500);
     const revs: any[] = j.query?.pages?.[0]?.revisions ?? [];
     const level = (r: any) => Number(r.slots?.main?.content?.match(/pagequality level="(\d)"/)?.[1] ?? -1);
     const firstProof = revs.findIndex((r) => level(r) >= 3);
@@ -270,22 +275,27 @@ async function sample() {
     const goldText = gold.slots.main.content, ocrText = before.slots.main.content;
     if (tokenize(normalize(ocrText)).length < MIN_WORDS / 2) { skipped["в правке уровня 1 почти нет текста"] = (skipped["в правке уровня 1 почти нет текста"] ?? 0) + 1; continue; }
     if (normalize(ocrText) === normalize(goldText)) { skipped["текст не менялся при вычитке"] = (skipped["текст не менялся при вычитке"] ?? 0) + 1; continue; }
-    const id = `${e.vol}-${String(e.n).padStart(4, "0")}`;
-    await Bun.write(`${EVAL}/gold/${id}.txt`, goldText);
-    await Bun.write(`${EVAL}/ocr/${id}.txt`, normalizedForModel(ocrText));
     const info = await api.call({ action: "query", prop: "imageinfo", iiprop: "url", iiurlwidth: "2000", iiurlparam: `page${e.n}-2000px`, titles: `Файл:${e.file}` });
     const url = info.query?.pages?.[0]?.imageinfo?.[0]?.thumburl;
-    if (!url) throw new Error(`Нет скана: ${e.file}, стр. ${e.n}`);
-    await sleep(1500);
-    const r = await fetch(url, { headers: { "User-Agent": USER_AGENT } });
-    if (!r.ok) throw new Error(`Скан не скачан: HTTP ${r.status}`);
-    await Bun.write(`${EVAL}/scans/${id}.jpg`, await r.arrayBuffer());
-    await sleep(1500);
-    picked.push({ id, vol: e.vol, file: e.file, n: e.n, user: e.user, level: e.level, goldRev: gold.revid, ocrRev: before.revid, ocrUser: before.user });
-    usedVols.set(e.vol, (usedVols.get(e.vol) ?? 0) + 1);
+    await sleep(localTestMode ? 0 : 1500);
+    const bytes = url && await fetchScan(url);
+    if (!bytes) {
+      await appendFile(EVAL + "/failed-scans.log", id + "\n");
+      continue;
+    }
+    await Bun.write(EVAL + "/scans/" + id + ".jpg", bytes);
+    await Bun.write(EVAL + "/gold/" + id + ".txt", goldText);
+    const input = normalizedForModel(ocrText);
+    await Bun.write(EVAL + "/ocr/" + id + ".txt", input);
+    picked.push({ fingerprint: fingerprint(goldText, input, bytes), id, vol: e.vol, file: e.file, n: e.n, user: e.user, level: e.level, goldRev: gold.revid, ocrRev: before.revid, ocrUser: before.user });
+    seen.add(id);
+    usedVols.add(e.vol);
+    await saveJsonl(checkpoint, picked);
+    await sleep(localTestMode ? 0 : 1500);
     console.log(`${picked.length}/${n} ${id} ${e.user} ур.${e.level}`);
   }
-  await Bun.write(`${EVAL}/sample.jsonl`, picked.map((p) => JSON.stringify(p)).join("\n") + "\n");
+  if (picked.length !== n) throw Error("Недостаточно страниц: " + picked.length + " из " + n);
+  await saveJsonl(EVAL + "/sample.jsonl", picked.map(({ fingerprint, ...row }) => row));
   console.log(`Подходящих страниц: ${all.length}. Выбрано: ${picked.length}. Томов: ${usedVols.size}. Пропущено:`, skipped);
 }
 

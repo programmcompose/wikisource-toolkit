@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:tes
 import { mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join, resolve } from "path";
-import { checkRendered, planTransclusion, readerWords, renderPagesTag, type PlanResult } from "./parse";
+import { checkRendered, checkTransclusion, planTransclusion, readerWords, renderPagesTag, type PlanResult } from "./parse";
 import { classify } from "./prepare";
 import { headMismatch, selectArticles } from "./transclude";
 
@@ -104,6 +104,27 @@ const plan = { index: "F.pdf", from: 1, to: 2, section: "а" };
 const body = "'''АЛЬФА,''' первое {{razr|слово}} и ''{{lsafe|Бета|беты}}'' {{перенос|дру|гое}} слово статьи";
 
 describe("сверка готового результата", () => {
+  test("на стыке проверяются обе половины и склеенное слово в HTML", () => {
+    const first = page(1, '<section begin="а"/>Начало статьи о {{перенос|диа|лекте}}');
+    const second = page(2, '{{перенос2|диа|лекте}} нашей страны<section end="а"/>');
+    const plannedArticle = planned(planTransclusion("а", [first, second]));
+    expect(checkTransclusion(plannedArticle, html([1, 2], "Начало статьи о диалекте нашей страны"))).toEqual([]);
+    expect(checkTransclusion(plannedArticle, html([1, 2], "Начало статьи о диа лекте нашей страны")).join()).toContain("перенос слова");
+    expect(problem(planTransclusion("а", [first, { ...second, content: second.content.replace("лекте", "грамме") }]))).toContain("половины переноса");
+  });
+  test("именованные параметры переноса учитываются на обеих страницах", () => {
+    const first = page(1, '<section begin="а"/>Начало статьи {{перенос|pre=(|style=i|кое-|кто|дефис=}}');
+    const second = page(2, '{{перенос2|кое-|кто|style=i|pre=(}}) в конце<section end="а"/>');
+    const article = planned(planTransclusion("а", [first, second]));
+    expect(checkTransclusion(article, html([1, 2], "Начало статьи (<i>кое-кто</i>) в конце"))).toEqual([]);
+    expect(problem(planTransclusion("а", [first, { ...second, content: second.content.replace("style=i", "style=b") }]))).toContain("половины переноса");
+  });
+  test("контрольные фразы должны появляться по порядку", () => {
+    const fragments = ["Начало статьи первая фраза", "вторая фраза", "третья фраза", "заключительные слова статьи"];
+    const rendered = html([1, 2, 3, 4], [fragments[0], fragments[2], fragments[1], fragments[3]].join(" "));
+    const problems = checkTransclusion({ plan: { ...plan, to: 4 }, fragments }, rendered);
+    expect(problems.join()).toContain("идут не по порядку");
+  });
   const good = "<b>АЛЬФА,</b> первое <span>слово</span> и <i><a>беты</a></i> другое слово статьи";
   test("совпадение проходит, шаблоны и номера страниц не мешают", () => {
     expect(readerWords(body).join(" ")).toBe("альфа первое слово и беты другое слово статьи");
@@ -281,5 +302,30 @@ describe("сборка и заливка на поддельном API", () => {
     expect(edits[0]).toMatchObject({ title: "БСЭ1/Чистая", createonly: "1", assert: "user" });
     expect(edits[0].text).toContain(`<pages index="F.pdf" from=1 to=1 fromsection="чистая" tosection="чистая" />`);
     expect(edits[0].summary).toContain("текст не менялся");
+  });
+});
+
+describe("строгая сверка содержимого", () => {
+  for (const [expected, actual] of [
+    ["Выплаты рабочим не разрешены законом", "Выплаты рабочим разрешены законом"],
+    ["Назначить пособие 600 рублей ежемесячно", "Назначить пособие 900 рублей ежемесячно"],
+    ["Ставка равна 5,1% от суммы", "Ставка равна 5,1 от суммы"],
+    ["Было равно −15 рублей всего", "Было равно 15 рублей всего"],
+    ["Сумма равна 1,25 рубля", "Сумма равна 1 25 рубля"],
+    ["По решению суда завода от первого", "По решению завода суда от первого"],
+    ["Слово вѣра", "Слово вера"],
+    ["текст " + "слово ".repeat(200), "текст " + "слово ".repeat(199)],
+  ]) {
+    test(expected.slice(0, 45), () => {
+      expect(checkRendered(expected, html([1, 2], actual), plan).join()).toContain("Слово ");
+    });
+  }
+  test("кириллица, комбинируемые знаки и числовые сущности", () => {
+    expect(readerWords("Ѣ І Ѳ Ѵ й")).toEqual(["ѣ", "і", "ѳ", "ѵ", "й"]);
+    expect(checkRendered("Вѣра й −15%", html([1, 2], "В&#1123;ра и\u0306 &minus;15&#37;"), plan)).toEqual([]);
+  });
+  test("незавершённый перенос задерживает статью", () => {
+    expect(planTransclusion("а", [page(1, '<section begin="а"/>Текст {{перенос|ру|ки}}<section end="а"/>')]))
+      .toMatchObject({ code: "transfer_mismatch" });
   });
 });

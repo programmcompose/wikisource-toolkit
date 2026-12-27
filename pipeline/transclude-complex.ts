@@ -4,7 +4,7 @@
 // Пропускает только статьи, у которых причины review — лишь «таблица» и/или «иллюстрация».
 import { Client, arg, readJsonl, sleep, volArg, volDir, localTestMode } from "./lib";
 import { BSE1 } from "./profile";
-import { checkRendered, renderArticle, renderPagesTag, type Page } from "./parse";
+import { checkTransclusion, renderArticle, renderPagesTag, type Page } from "./parse";
 import type { ManifestRow } from "./build";
 import type { Article } from "./prepare";
 import { selectArticles } from "./transclude";
@@ -29,12 +29,12 @@ for (const h of held) console.log(`задержано: ${h.title} — ${h.why}`)
 
 const api = new Client();
 const drafts: Array<{ row: Omit<ManifestRow, "file">; id: string; text: string }> = [];
-for (const { article: a, plan, text } of ready) {
+for (const { article: a, plan, fragments } of ready) {
   const page = `${BSE1.articlePrefix}${a.title}`;
   const tag = renderPagesTag(plan);
   const res = await api.call({ action: "parse", title: page, text: tag, prop: "text", contentmodel: "wikitext", disablelimitreport: "1", disableeditsection: "1" });
   if (res.error) throw new Error(`Ошибка API на «${a.title}»: ${res.error.code}`);
-  const problems = checkRendered(text, res.parse.text, plan);
+  const problems = checkTransclusion({ plan, fragments }, res.parse.text);
   if (problems.length) { console.log(`сверка с сайтом: ${a.title} — ${problems.join("; ")}`); continue; }
   drafts.push({ id: a.id, text: renderArticle({ title: a.title, body: tag, quality: 3, category: "Статьи без категорий" }),
     row: { title: a.title, page, summary: `Статья БСЭ1, т. ${vol} (${a.year}): включены страницы индекса, вычитанные оператором (таблицы/заглушки рисунков сверены по скану), текст не менялся.` } });

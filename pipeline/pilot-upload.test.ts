@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:tes
 import { mkdir, mkdtemp, rm } from "fs/promises";
 import { tmpdir } from "os";
 import { join, resolve } from "path";
-import { decide, frame, parseReviewed, raiseLevel, sectionGaps } from "./pilot-upload";
+import { checkUploadTransfers, decide, frame, parseReviewed, raiseLevel, sectionGaps } from "./pilot-upload";
 
 const head = (level = "1") => `<noinclude><pagequality level="${level}" user="Vladis13" />__NOINDEX__<div class="text"></noinclude>`;
 const foot = `<noinclude><!-- -->\n<references /></div></noinclude>`;
@@ -179,4 +179,11 @@ describe("запуск на поддельном API", () => {
     expect(r.out).toContain("К заливке: 0");
     expect(edits.length).toBe(0);
   });
+});
+
+test("перенос проверяется с учётом лимита и уже опубликованных соседей", () => {
+  const pair = [{ n: 1, text: page("Текст {{перенос|ру|ки}}") }, { n: 2, text: page("{{перенос2|ру|ки}} далее") }];
+  expect(() => checkUploadTransfers(pair, () => "")).not.toThrow();
+  expect(() => checkUploadTransfers(pair.slice(0, 1), () => "")).toThrow("1–2");
+  expect(() => checkUploadTransfers(pair.slice(1), n => n === 1 ? pair[0].text : "")).not.toThrow();
 });

@@ -7,7 +7,7 @@
 // только статьи, прошедшие эту сверку. Страницы индекса скрипт не правит.
 import { Client, flag, readJsonl, sleep, volArg, volDir, localTestMode } from "./lib";
 import { BSE1 } from "./profile";
-import { align, buildStream, changedShare, checkRendered, planTransclusion, renderArticle, renderPagesTag, type Page, type PlanResult, type TranscludePlan } from "./parse";
+import { align, buildStream, changedShare, checkTransclusion, planTransclusion, renderArticle, renderPagesTag, type Page, type PlanResult, type TranscludePlan } from "./parse";
 import type { ManifestRow } from "./build";
 import type { Article } from "./prepare";
 import { pageLevel, tailLooksSigned } from "./summary";
@@ -21,7 +21,7 @@ const PARSE_PAUSE_MS = 1500;
 type HeldCode = Extract<PlanResult, { problem: string }>["code"] | "section_not_found" | "stale_snapshot"
   | "weak_section" | "duplicate_title" | "heading_mismatch" | "possible_signature" | "section_text_mismatch" | "render_mismatch";
 type Held = { title: string; id: string; code: HeldCode; why: string };
-type Ready = { article: Article; plan: TranscludePlan; text: string };
+type Ready = { article: Article; plan: TranscludePlan; text: string; fragments: string[] };
 
 // Заголовок в тексте вычитан участником, а название взято из словника, где бывают опечатки OCR («Хорга» вместо «Хорта»).
 // Возвращает заголовок, если слова до запятой или скобки не совпали («Налоги с оборота» и НАЛОГ С ОБОРОТА).
@@ -72,7 +72,7 @@ export function selectArticles(articles: Article[], pages: Page[], headsOk: Set<
     if ("problem" in res) return hold(res.code, res.problem);
     // {{nop}} в начале следующей страницы попадает в хвост текста статьи; у отсылок в одну строку это заметная доля слов.
     if (changedShare(res.text, a.ocr.replace(/\s*\{\{nop\}\}\s*$/i, "")) > MAX_OFFLINE_DIFF) return hold("section_text_mismatch", "секция шире или уже текста статьи");
-    ready.push({ article: a, plan: res.plan, text: res.text });
+    ready.push({ article: a, plan: res.plan, text: res.text, fragments: res.fragments });
   });
   return { ready, held };
 }
@@ -93,12 +93,12 @@ if (import.meta.main) {
     console.log(`Разметка подходит: ${ready.length}. Сверка с сайтом не выполнялась, манифест не создан.`);
   } else {
     const api = new Client();
-    for (const { article: a, plan, text } of ready) {
+    for (const { article: a, plan, fragments } of ready) {
       const page = `${BSE1.articlePrefix}${a.title}`;
       const tag = renderPagesTag(plan);
       const res = await api.call({ action: "parse", title: page, text: tag, prop: "text", contentmodel: "wikitext", disablelimitreport: "1", disableeditsection: "1" });
       if (res.error) throw new Error(`Ошибка API на «${a.title}»: ${res.error.code}`);
-      const problems = checkRendered(text, res.parse.text, plan);
+      const problems = checkTransclusion({ plan, fragments }, res.parse.text);
       if (problems.length) held.push({ title: a.title, id: a.id, code: "render_mismatch", why: `сверка с сайтом: ${problems.join("; ")}` });
       else {
         drafts.push({ id: a.id, text: renderArticle({ title: a.title, body: tag, quality: QUALITY, category: "Статьи без категорий" }),

@@ -83,6 +83,7 @@
             "section_end_mismatch",
             "invalid_section_order",
             "text_outside_section",
+            "transfer_mismatch",
             "section_not_found",
             "stale_snapshot",
             "weak_section",
