@@ -1,12 +1,8 @@
+import { decodeEntities } from "../pipeline/entities";
 import { join, resolve } from "node:path";
 import { Client } from "../pipeline/lib";
 import { inspect, load, readReceipts, sha, type Options, type Operation } from "./batch";
 import { newDirectory } from "./queue";
-
-const entities = new Map(Object.entries({
-  amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", thinsp: " ", shy: "",
-  ndash: "–", mdash: "—", laquo: "«", raquo: "»", hellip: "…", minus: "−", times: "×",
-}));
 
 export async function plainText(html: string) {
   const clean = new HTMLRewriter()
@@ -16,16 +12,12 @@ export async function plainText(html: string) {
     .transform(new Response(html));
   let text = "";
   await new HTMLRewriter().onDocument({ text(chunk) { text += chunk.text; } }).transform(clean).text();
-  const result = text.replace(/&(#x[\da-f]+|#\d+|[a-z]+);/gi, (raw, name: string) => {
-    if (!name.startsWith("#")) return entities.get(name) ?? raw;
-    const value = Number(name.slice(1).replace(/^x/i, "0x"));
-    return value > 0 && value <= 0x10ffff ? String.fromCodePoint(value) : raw;
-  }).replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+  const result = decodeEntities(text).replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
   if (!result || /<pages\b|\{\{|\[\[/i.test(result)) throw Error("Нет самостоятельного текста или осталась викиразметка");
   return result + "\n";
 }
 
-type Entry = Pick<Operation, "title" | "page" | "sources"> & {
+type Entry = Pick<Operation, "title" | "page" | "sources" | "provenance"> & {
   revid: number; url: string; wiki: string; txt: string; wikiSha256: string; txtSha256: string;
 };
 type Catalog = { version: 1; edition: string; volume: string; planSha256: string; api: string; entries: Entry[] };
@@ -78,6 +70,7 @@ export async function runArchive(command: string, options: Options & { edition?:
     const catalog: Catalog = { version: 1, edition, volume, planSha256: hash, api: plan.api, entries: [] };
     await newDirectory(destination, async stage => {
       for (const op of plan.operations) {
+        if (op.provenance && (op.provenance.edition !== edition || op.provenance.volume !== volume)) throw Error("Издание или том расходятся с планом");
         const revid = receipts.get(op.page)!;
         const { result, text, preview } = await inspect(api, dir, op, revid, true);
         if (result.code !== "verified" || !preview) throw Error(op.page + ": " + result.code);
@@ -85,7 +78,7 @@ export async function runArchive(command: string, options: Options & { edition?:
         const wiki = revid + ".wiki", txt = revid + ".txt";
         await Bun.write(join(stage, wiki), text);
         await Bun.write(join(stage, txt), plain);
-        catalog.entries.push({ title: op.title, page: op.page, sources: op.sources, revid,
+        catalog.entries.push({ provenance: op.provenance, title: op.title, page: op.page, sources: op.sources, revid,
           url: revisionUrl(plan.api, op.page, revid), wiki, txt, wikiSha256: op.sha256, txtSha256: sha(plain) });
       }
       const data = JSON.stringify(catalog, null, 2) + "\n";

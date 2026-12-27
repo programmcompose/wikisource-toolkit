@@ -15,6 +15,7 @@
         "additionalProperties": false,
         "required": ["title", "page", "summary", "sha256", "renderSha256", "sources"],
         "properties": {
+          "provenance": { "$ref": "./provenance.schema.json" },
           "title": { "type": "string", "minLength": 1 },
           "page": { "type": "string", "minLength": 1 },
           "summary": { "type": "string", "minLength": 1 },

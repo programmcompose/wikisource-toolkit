@@ -11,7 +11,7 @@ import { changedShare, findSignature, renderArticle } from "./parse";
 import type { Article } from "./prepare";
 
 const CHANGED_MAX = 0.2;
-export type ManifestRow = { title: string; page: string; file: string; summary: string };
+export type ManifestRow = { provenance?: import("./edition").Provenance; title: string; page: string; file: string; summary: string };
 
 const vol = volArg();
 const dir = volDir(vol);

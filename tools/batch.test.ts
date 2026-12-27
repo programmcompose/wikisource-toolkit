@@ -10,6 +10,7 @@ let dir: string;
 let server: ReturnType<typeof Bun.serve>;
 let wiki: Map<string, { id: number; text: string }>;
 let edits: Record<string, string>[];
+let renderDraft: string;
 let renderSaved: string;
 let failOn: string;
 
@@ -17,7 +18,7 @@ beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "wst-batch-test-"));
   edits = [];
   failOn = "";
-  renderSaved = preview;
+  renderDraft = renderSaved = preview;
   wiki = new Map([[source, { id: 8, text: "Текст источника" }]]);
   server = Bun.serve({
     hostname: "127.0.0.1",
@@ -25,7 +26,7 @@ beforeEach(async () => {
     async fetch(request) {
       const p = Object.fromEntries(new URLSearchParams(await request.text()));
       if (p.action === "parse") return Response.json({ parse: p.oldid
-        ? { text: renderSaved, revid: Number(p.oldid) } : { text: preview } });
+        ? { text: renderSaved, revid: Number(p.oldid) } : { text: renderDraft } });
       if (p.action === "login") return Response.json({ login: { result: "Success" } });
       if (p.meta === "tokens") return Response.json({ query: { tokens: { logintoken: "login", csrftoken: "edit" } } });
       if (p.action === "query") return Response.json({ query: { pages: p.titles.split("|").map((title) => {
@@ -232,4 +233,33 @@ test("архив отделяет ячейки, сохраняет буквы и
     + '<table><tr><td>А</td><td>600</td></tr><tr><td>Б</td><td>900</td></tr></table>';
   expect(await plainText(html)).toBe("Вѣра & труд\nА\t600\nБ\t900\n");
   await expect(plainText("<style>css</style>")).rejects.toThrow("самостоятельного текста");
+});
+
+test("издание: таблица CSV проверяется в предпросмотре, источник и автор попадают в архив", async () => {
+  const input = join(import.meta.dir, "../examples/edition/project.json");
+  const out = join(dir, "edition");
+  const result = await cli("edition", "build", "--input", input, "--out", out);
+  expect(result.rows[0]).toMatchObject({ ready: 1, held: [] });
+  const create = () => run("plan", "--manifest", join(out, "manifest.jsonl"), "--out", join(dir, "batch"));
+  const file = join(out, "wiki/0001.wiki");
+  const original = await Bun.file(file).text();
+  await Bun.write(file, original + "подмена");
+  expect((await create()).stderr).toContain("изменён текст");
+  await Bun.write(file, original);
+  const html = '<table class="wikitable"><tr><th>Район</th><th>Мужчины</th><th>Женщины</th><th>Всего</th></tr>'
+    + '<tr><td>Северный</td><td>120</td><td>130</td><td>250</td></tr>'
+    + '<tr><td>Южный</td><td>90</td><td>110</td><td>200</td></tr>'
+    + '<tr><td>Итого</td><td>210</td><td>240</td><td>450</td></tr></table>';
+  renderDraft = html.replace("120", "130").replace("130</td><td>130", "130</td><td>120");
+  expect((await create()).stderr).toContain("расходятся с CSV");
+  renderDraft = renderSaved = html;
+  const planned = await create();
+  expect(planned.stderr).toBe("");
+  expect((await publish(planned.rows[0].planSha256)).status).toBe(0);
+  const dest = join(dir, "archive");
+  const archive = await cli("archive", "export", "--dir", join(dir, "batch"), "--out", dest, "--edition", "Учебная перепись", "--volume", "01");
+  expect(archive.status).toBe(0);
+  const entry = (await Bun.file(join(dest, "catalog.json")).json()).entries[0];
+  expect(entry.provenance).toMatchObject({ profile: "census1897", from: 2, to: 2,
+    authors: [{ id: "editor", name: "Учебная редакция" }], approval: { status: "confirmed" } });
 });

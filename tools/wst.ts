@@ -1,10 +1,14 @@
 import { parseArgs } from "node:util";
 import { API } from "../pipeline/lib";
-import { runQueue } from "./queue";
+import { resolve } from "node:path";
+import { buildEdition, profiles } from "../pipeline/edition";
+import { runQueue, newDirectory } from "./queue";
 import { runArchive } from "./archive";
 import { runBatch } from "./batch";
 
 const help = `Wikisource Toolkit
+  bun run wst edition profiles [--json]
+  bun run wst edition build --input PROJECT.json --out DIR [--json]
   bun run wst doctor [--json]
   bun run wst batch plan --manifest FILE --out DIR [--page-namespace NAME] [--json]
   bun run wst batch check --dir DIR [--json]
@@ -27,6 +31,7 @@ try {
     options: {
       help: { type: "boolean", short: "h" },
       json: { type: "boolean" },
+      input: { type: "string" },
       manifest: { type: "string" },
       out: { type: "string" },
       dir: { type: "string" },
@@ -44,6 +49,16 @@ try {
   } else if (command === "doctor" && positionals.length === 1 && Object.keys(values).every((key) => key === "json")) {
     const info = { schemaVersion: 1, api: API, bun: Bun.version, platform: process.platform };
     console.log(values.json ? JSON.stringify(info) : `Bun ${info.bun} (${info.platform}) · ${info.api}`);
+  } else if (command === "edition" && positionals.length === 2) {
+    const keys = Object.keys(values).filter(k => k !== "json").sort().join();
+    if (subcommand === "profiles" && !keys) console.log(JSON.stringify(profiles, null, values.json ? 0 : 2));
+    else if (subcommand === "build" && keys === "input,out" && values.input && values.out) {
+      const dir = resolve(values.out), input = resolve(values.input);
+      await newDirectory(dir, async stage => { await buildEdition(input, stage); });
+      const report = await Bun.file(resolve(dir, "report.json")).json();
+      console.log(JSON.stringify(report, null, values.json ? 0 : 2));
+      if (report.held.length) process.exitCode = 2;
+    } else throw Error("Проверьте параметры edition. Справка: bun run wst --help");
   } else if (command === "batch" && positionals.length === 2) {
     await runBatch(subcommand, values);
   } else if ((command === "queue" || command === "archive") && positionals.length === 2) {

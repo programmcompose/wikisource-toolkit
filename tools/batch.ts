@@ -1,3 +1,5 @@
+import { renderedDigest } from "../pipeline/tables";
+import { validProvenance } from "../pipeline/edition";
 import { appendFile, lstat, mkdir, mkdtemp, realpath, rename, rm } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { API, Client, csrfToken, localTestMode, login, sleep } from "../pipeline/lib";
@@ -73,6 +75,7 @@ async function render(api: Client, page: string, text?: string, revid?: number) 
 
 function validateOperation(value: Operation): boolean {
   return !!value && validTitle(value.page) && nonempty(value.title) && nonempty(value.summary)
+    && (value.provenance === undefined || (validProvenance(value.provenance) && value.provenance.textSha256 === value.sha256))
     && validSha(value.sha256) && validSha(value.renderSha256) && Array.isArray(value.sources)
     && value.sources.every((source) => !!source && validTitle(source.page) && positiveInt(source.revid))
     && new Set(value.sources.map((source) => source.page)).size === value.sources.length;
@@ -93,7 +96,7 @@ export async function load(dir: string) {
 export async function readManifest(manifest: string) {
   const rows = (await Bun.file(manifest).text()).split(/\r?\n/).filter((line) => line.trim()).map((line, i) => {
     const row: ManifestRow = JSON.parse(line);
-    if (!row || !validTitle(row.page) || !nonempty(row.title) || !nonempty(row.summary)
+    if (!row || (row.provenance !== undefined && !validProvenance(row.provenance)) || !validTitle(row.page) || !nonempty(row.title) || !nonempty(row.summary)
         || !/^wiki(?:-pages(?:-complex)?)?\/[^/\\:]+\.wiki$/.test(row.file)) {
       throw new Error(`Некорректная строка манифеста: ${i + 1}`);
     }
@@ -110,6 +113,7 @@ export async function sourceText(parent: string, row: ManifestRow) {
     throw new Error(`Файл манифеста за пределами каталога викитекста: ${row.file}`);
   }
   const text = await Bun.file(file).text();
+  if (row.provenance && sha(text) !== row.provenance.textSha256) throw Error("После сборки изменён текст: " + row.page);
   return text;
 }
 
@@ -135,9 +139,12 @@ export async function makePlan(api: Client, manifest: string, dir: string, names
       });
       const preview = await render(api, row.page, text);
       if (renderError(preview) || !preview.trim()) throw new Error(`Ошибка в предпросмотре: ${row.page}`);
+      if (row.provenance?.tableSha256 && await renderedDigest(preview) !== row.provenance.tableSha256) {
+        throw Error("Ячейки предпросмотра расходятся с CSV: " + row.page);
+      }
       const digest = sha(text);
       await Bun.write(payload(staging, digest), text);
-      operations.push({ title: row.title, page: row.page, summary: row.summary, sha256: digest, renderSha256: sha(preview), sources });
+      operations.push({ provenance: row.provenance, title: row.title, page: row.page, summary: row.summary, sha256: digest, renderSha256: sha(preview), sources });
     }
     const plan: Plan = { schemaVersion: 1, api: API, operations };
     await Bun.write(join(staging, "plan.json"), JSON.stringify(plan, null, 2) + "\n");
@@ -279,6 +286,7 @@ async function executeBatch(command: string, options: Options, api: Client) {
         return `<li><a href="${escape(url.href)}">${escape(source.page)} · #${source.revid}</a></li>`;
       }).join("");
       return `<section><h2>${escape(result.page)}</h2>
+      ${operation.provenance ? "<h3>Источник и основание публикации</h3><pre>" + escape(JSON.stringify(operation.provenance, null, 2)) + "</pre>" : ""}
       <p>${escape(result.code)}${result.source ? ` — ${escape(result.source)}` : ""}</p>
       ${links ? `<ul>${links}</ul>` : ""}
       ${preview ? `<iframe title="Предпросмотр" sandbox srcdoc="${escape(csp + preview)}"></iframe>` : ""}

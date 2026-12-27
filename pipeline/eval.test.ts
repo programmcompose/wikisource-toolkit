@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { alignTokens, bootstrap, eligiblePage, normalize, pickOrder, rng, scorePage, tokenize } from "./eval";
+import { wordErrors, alignTokens, bootstrap, eligiblePage, normalize, pickOrder, rng, scorePage, tokenize } from "./eval";
 
 const wrap = (body: string, level = 3, user = "Egor") => `<noinclude><pagequality level="${level}" user="${user}" /></noinclude>${body}<noinclude></noinclude>`;
 const long = "слово ".repeat(400);
@@ -101,4 +101,12 @@ test("bootstrap даёт интервал вокруг доли", () => {
   const [lo, hi] = bootstrap(pages, rate);
   expect(lo).toBeLessThanOrEqual(0.15);
   expect(hi).toBeGreaterThanOrEqual(0.15);
+});
+
+test("WER учитывает вставки, пропуски и замены без свёртки омоглифов", () => {
+  expect(wordErrors(["а", "б", "в"], ["а", "в"])).toEqual({ errors: 1, inserted: 0, omitted: 1, replaced: 0 });
+  expect(wordErrors([], ["а", "б"]).inserted).toBe(2);
+  const score = scorePage("міръ ѣ ё", "мiръ ѣ ё", "міръ е е ещё");
+  expect(score).toMatchObject({ historical: 2, historicalOcrWrong: 1, historicalModelWrong: 1,
+    strictOcr: 1, strictModel: 3, inserted: 1, replaced: 2, omitted: 0 });
 });

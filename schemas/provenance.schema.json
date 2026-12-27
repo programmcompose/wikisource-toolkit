@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["profile", "edition", "volume", "index", "from", "to", "id", "authors", "approval", "textSha256"],
+  "$defs": {
+    "string": { "type": "string", "minLength": 1 },
+    "number": { "type": "integer", "minimum": 1 }
+  },
+  "properties": {
+    "profile": { "enum": ["bse1", "mse1", "sse", "census1897", "su1919", "custom"] },
+    "edition": { "$ref": "#/$defs/string" },
+    "volume": { "$ref": "#/$defs/string" },
+    "index": { "$ref": "#/$defs/string" },
+    "from": { "$ref": "#/$defs/number" },
+    "to": { "$ref": "#/$defs/number" },
+    "id": { "$ref": "#/$defs/string" },
+    "authors": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object", "required": ["id", "name"],
+        "properties": { "id": { "$ref": "#/$defs/string" }, "name": { "$ref": "#/$defs/string" } }
+      }
+    },
+    "approval": {
+      "type": "object", "required": ["status", "basis", "reviewer", "evidence"],
+      "properties": {
+        "status": { "const": "confirmed" },
+        "basis": { "$ref": "#/$defs/string" },
+        "reviewer": { "$ref": "#/$defs/string" },
+        "evidence": { "type": "string", "format": "uri", "pattern": "^https?://" }
+      }
+    },
+    "law": {
+      "type": "object", "required": ["year", "issue", "number"],
+      "properties": {
+        "year": { "const": 1919 },
+        "issue": { "$ref": "#/$defs/number" },
+        "number": { "$ref": "#/$defs/number" },
+        "appendix": { "$ref": "#/$defs/number" }
+      }
+    },
+    "tableSha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "textSha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+  },
+  "if": { "properties": { "profile": { "const": "su1919" } } },
+  "then": { "required": ["law"] },
+  "else": { "not": { "required": ["law"] } }
+}

@@ -1,0 +1,29 @@
+{
+  "profile": "census1897",
+  "edition": "Учебная перепись",
+  "volume": "01",
+  "index": "Учебный пример.pdf",
+  "prefix": "Учебная перепись/",
+  "summary": "Учебный пример проверки таблицы",
+  "authors": [{ "id": "editor", "name": "Учебная редакция" }],
+  "rights": {
+    "population": {
+      "status": "confirmed",
+      "basis": "Синтетические данные для локального примера",
+      "reviewer": "Учебный редактор",
+      "evidence": "https://example.org/demo"
+    }
+  },
+  "items": [{
+    "id": "population",
+    "title": "Жители по районам",
+    "authors": ["editor"],
+    "from": 2,
+    "to": 2,
+    "csv": "population.csv",
+    "checks": [
+      { "axis": "row", "at": "all", "parts": [2, 3], "total": 4 },
+      { "axis": "column", "at": 4, "parts": [1, 2], "total": 3 }
+    ]
+  }]
+}

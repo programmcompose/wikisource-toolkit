@@ -109,6 +109,11 @@ try {
   await run("tools/wst.ts", "batch", "plan", "--manifest", join(volume, "manifest-pages.jsonl"), "--out", batch);
   await run("tools/wst.ts", "batch", "check", "--dir", batch, "--json");
   await run("tools/wst.ts", "batch", "audit", "--dir", batch, "--json");
+  const projectDir = join(batch, "..", "edition");
+  await run("tools/wst.ts", "edition", "build", "--input", join(import.meta.dir, "edition", "project.json"), "--out", projectDir, "--json");
+  const table = await Bun.file(join(projectDir, "text", "0001.txt")).text();
+  if (!table.includes("Итого\t210\t240\t450")) throw Error("Ошибка учебной таблицы");
+  console.log("Таблица переписи: " + projectDir);
   const queue = join(batch, "..", "queue");
   await run("tools/wst.ts", "queue", "init", "--manifest", join(volume, "manifest-pages.jsonl"), "--out", queue, "--json");
   await run("tools/wst.ts", "queue", "next", "--dir", queue, "--json");

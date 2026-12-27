@@ -127,7 +127,34 @@ function runs(flags: boolean[]): number[] {
   return out;
 }
 
+// Строгое выравнивание слов. При равной стоимости предпочитаем замену.
+export function wordErrors(gold: string[], actual: string[]) {
+  const width = actual.length + 1;
+  const d = new Uint32Array(width), ins = new Uint32Array(width), del = new Uint32Array(width);
+  for (let j = 0; j < width; j++) d[j] = ins[j] = j;
+  for (let i = 1; i <= gold.length; i++) {
+    let diag = i - 1, plus = 0, minus = i - 1;
+    d[0] = del[0] = i;
+    for (let j = 1; j < width; j++) {
+      const above = d[j], a = ins[j], b = del[j];
+      const sub = diag + Number(gold[i - 1] !== actual[j - 1]);
+      if (sub <= above + 1 && sub <= d[j - 1] + 1) {
+        d[j] = sub; ins[j] = plus; del[j] = minus;
+      } else if (above <= d[j - 1]) {
+        d[j] = above + 1; del[j]++;
+      } else {
+        d[j] = d[j - 1] + 1; ins[j] = ins[j - 1] + 1; del[j] = del[j - 1];
+      }
+      diag = above; plus = a; minus = b;
+    }
+  }
+  const n = actual.length;
+  return { errors: d[n], inserted: ins[n], omitted: del[n], replaced: d[n] - ins[n] - del[n] };
+}
+
 export type PageScore = {
+  strictOcr: number; strictModel: number; inserted: number; omitted: number; replaced: number;
+  historical: number; historicalOcrWrong: number; historicalModelWrong: number;
   goldWords: number; goldNumbers: number;
   ocrWrong: number; modelWrong: number;       // неверные или пропавшие слова эталона
   fixed: number;                              // OCR ошибся, модель права
@@ -147,7 +174,12 @@ export function scorePage(goldRaw: string, ocrRaw: string, modelRaw: string): Pa
   const gs = normalize(goldRaw), os = normalize(ocrRaw), ms = normalize(modelRaw);
   const g = tokenize(gs), o = tokenize(os), m = tokenize(ms);
   const ao = alignTokens(g, o), am = alignTokens(g, m);
+  const words = g.filter(isWord);
+  const strict = wordErrors(words, m.filter(isWord));
   const r: PageScore = {
+    strictOcr: wordErrors(words, o.filter(isWord)).errors, strictModel: strict.errors,
+    inserted: strict.inserted, omitted: strict.omitted, replaced: strict.replaced,
+    historical: 0, historicalOcrWrong: 0, historicalModelWrong: 0,
     goldWords: 0, goldNumbers: 0, ocrWrong: 0, modelWrong: 0, fixed: 0, missed: 0, badFix: 0, damaged: 0,
     invented: 0, inheritedExtra: 0, ocrNumbersWrong: 0, modelNumbersWrong: 0, damagedNumbers: 0,
     longDeleted: 0, longInserted: 0, moved: 0,
@@ -173,6 +205,11 @@ export function scorePage(goldRaw: string, ocrRaw: string, modelRaw: string): Pa
       return;
     }
     r.goldWords++;
+    if (/[ѣіѳѵ]/iu.test(tok)) {
+      r.historical++;
+      if (ot !== tok) r.historicalOcrWrong++;
+      if (mt !== tok) r.historicalModelWrong++;
+    }
     if (hasDigit(tok)) r.goldNumbers++;
     if (!okO) { r.ocrWrong++; if (hasDigit(tok)) r.ocrNumbersWrong++; }
     if (!okM) { r.modelWrong++; if (hasDigit(tok)) r.modelNumbersWrong++; }
@@ -328,12 +365,18 @@ async function score() {
     const [lo, hi] = bootstrap(ps, ratio(k, base));
     return `| ${name} | ${sum(ps, k)} | ${pct(ratio(k, base)(ps))} | ${pct(lo)}–${pct(hi)} |`;
   };
+  const strictRows = [line("WER OCR", "strictOcr"), line("WER модели", "strictModel"),
+    line("Пропуски модели", "omitted"), line("Вставки модели", "inserted"), line("Замены модели", "replaced")];
+  if (sum(ps, "historical")) strictRows.push(
+    line("Ошибки OCR в словах с ѣ, і, ѳ, ѵ", "historicalOcrWrong", "historical"),
+    line("Ошибки модели в словах с ѣ, і, ѳ, ѵ", "historicalModelWrong", "historical"));
   const report = `# Замер точности ИИ: сырые цифры
 
 Страниц: ${done.length} из ${samples.length}. Слов эталона: ${sum(ps, "goldWords")}, чисел: ${sum(ps, "goldNumbers")}. Эталон считается верным, поэтому здесь есть и ошибки самих участников, см. разбор расхождений.
 
 | Показатель | Слов | Доля | 95 % по страницам |
 |---|---|---:|---:|
+${strictRows.join("\n")}
 ${line("Ошибка OCR", "ocrWrong")}
 ${line("Ошибка модели", "modelWrong")}
 ${line("Исправлено моделью", "fixed")}
@@ -357,6 +400,7 @@ ${results.map(({ s, r }) => `| ${s.id} | ${s.user} | ${s.level} | ${r.goldWords}
   const diffs = results.map(({ s, r }) => `## ${s.id}: ${s.file}, стр. ${s.n}\n\n| Вид | Эталон | OCR | Модель | Контекст эталона |\n|---|---|---|---|---|\n${r.diffs.map((d) => `| ${d.kind} | ${d.gold} | ${d.ocr} | ${d.model} | ${d.context.replace(/\|/g, "\\|")} |`).join("\n")}`).join("\n\n");
   await Bun.write(`${EVAL}/report.md`, report);
   await Bun.write(`${EVAL}/diffs.md`, `# Расхождения с эталоном\n\n${diffs}\n`);
+  await Bun.write(EVAL + "/metrics.jsonl", results.map(({ s, r: { diffs, ...metrics } }) => JSON.stringify({ id: s.id, ...metrics }) + "\n").join(""));
   console.log(report.split("## По страницам")[0]);
 }
 
