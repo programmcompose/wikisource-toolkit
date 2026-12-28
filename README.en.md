@@ -1,6 +1,12 @@
 # Wikisource Toolkit
 
-Bun and TypeScript tools for scan-based proofreading, OCR comparison, validating ProofreadPage transclusions, and planning batch edits. The default editorial workflow targets the first edition of the Great Soviet Encyclopedia on Russian Wikisource.
+[Описание на русском](README.md)
+
+**Wikisource Toolkit helps digitize books, periodicals and archival materials.** Compare existing OCR text with page scans, assemble articles across pages, publish them to Wikisource and export a plain-text archive for search and analysis.
+
+The [archive](docs/queue.md#архив) keeps each article in a single `.txt` file, even when it spans several pages. Use a file search tool to find a name or quotation across volumes. The JSON catalog (`catalog.json`) connects each file to its edition, volume, article title, verified Wikisource revision and original wikitext (`.wiki`).
+
+The toolkit runs locally with Bun and TypeScript. It grew out of work on the first edition of the Great Soviet Encyclopedia on Russian Wikisource.
 
 ```sh
 bun run demo

@@ -2,7 +2,22 @@
   "name": "wikisource-toolkit",
   "version": "0.5.0",
   "private": true,
-  "description": "ProofreadPage, OCR review and Wikisource batch publishing tools",
+  "description": "Digitize books, periodicals and archival materials with OCR proofreading, Wikisource publishing and plain-text archives with JSON catalogs.",
+  "keywords": [
+    "digitization",
+    "digital-preservation",
+    "digital-archives",
+    "books",
+    "periodicals",
+    "ocr",
+    "proofreading",
+    "wikisource",
+    "mediawiki",
+    "proofreadpage",
+    "plain-text",
+    "metadata",
+    "digital-humanities"
+  ],
   "license": "MIT",
   "scripts": {
     "demo": "bun examples/demo.ts",
